@@ -71,6 +71,25 @@ export function guessCategory(item) {
 
 export const categoryOf = (item) => (CATEGORY_KEYS.includes(item?.category) ? item.category : guessCategory(item))
 
+// Renaming an Inventory item carries over to the drinks that use it (names
+// match trimmed, any case, the same way the Inventory compare does). Returns
+// [{ id, ingredients }] for each drink that changes; [] when nothing should.
+// Skipped when the old name is blank, unchanged, or still on another
+// Inventory row (then the drinks already match that row).
+export function renameIngredient({ inventory = [], drinks = [] }, itemId, from, to) {
+  const key = (s) => String(s ?? '').trim().toLowerCase()
+  const next = String(to ?? '').trim()
+  if (!key(from) || !next || String(from).trim() === next) return []
+  if (inventory.some((it) => it.id !== itemId && key(it.name) === key(from))) return []
+  const out = []
+  for (const d of drinks) {
+    const ings = d.ingredients ?? []
+    if (!ings.some((ing) => key(ing.name) === key(from))) continue
+    out.push({ id: d.id, ingredients: ings.map((ing) => (key(ing.name) === key(from) ? { ...ing, name: next } : ing)) })
+  }
+  return out
+}
+
 // Every ingredient the plan knows: Inventory items first, then names used in
 // drinks that have no Inventory row (matched by name, any case). Works on rows
 // or state. -> [{ name, source, category, inInventory }], sorted by name.

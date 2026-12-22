@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useApp } from '../../lib/AppContext'
-import { calcNeededIngredients, calcShoppingList, ozPerUnit, isKeg, tapsByKeg, INGREDIENT_CATEGORIES, guessCategory } from '../../lib/plannerCalc'
+import { calcNeededIngredients, calcShoppingList, ozPerUnit, isKeg, tapsByKeg, INGREDIENT_CATEGORIES, guessCategory, renameIngredient } from '../../lib/plannerCalc'
 import { stageOf } from '../../lib/sponsors'
 import { NumField, SourceSelect } from './widgets'
 import { fmtInt } from '../../lib/format'
@@ -77,6 +77,22 @@ export default function InventoryTab({ store, state }) {
     })
   }
 
+  // Renaming an item renames it in this year's drinks too, once you leave the box.
+  const nameAtFocus = useRef({})
+  const [note, setNote] = useState(null)
+  useEffect(() => {
+    if (!note) return
+    const t = setTimeout(() => setNote(null), 6000)
+    return () => clearTimeout(t)
+  }, [note])
+  function finishRename(item, to) {
+    const from = nameAtFocus.current[item.id]
+    delete nameAtFocus.current[item.id]
+    const changes = renameIngredient(plan, item.id, from, to)
+    changes.forEach((c) => store.update('planner_drinks', c.id, { ingredients: c.ingredients }))
+    if (changes.length) setNote({ id: item.id, text: `Renamed in ${changes.length} ${changes.length === 1 ? 'drink' : 'drinks'}.` })
+  }
+
   // A second keg of the same beer is its own row, so it can go on its own tap.
   const anotherKeg = (k) => addItem({
     name: k.name, source: k.source, unit: k.unit, notes: k.notes ?? '',
@@ -107,7 +123,15 @@ export default function InventoryTab({ store, state }) {
             {items.map((item) => (
               <tr key={item.id}>
                 <td>
-                  <input className="input min-w-44" value={item.name} placeholder="Item name" onChange={(e) => set(item.id, { name: e.target.value })} />
+                  <input
+                    className="input min-w-44"
+                    value={item.name}
+                    placeholder="Item name"
+                    onFocus={() => { nameAtFocus.current[item.id] = item.name }}
+                    onBlur={(e) => finishRename(item, e.target.value)}
+                    onChange={(e) => set(item.id, { name: e.target.value })}
+                  />
+                  {note?.id === item.id && <div className="text-grn text-xs mt-0.5" role="status">{note.text}</div>}
                   {isKeg(item) && (
                     <div className="text-faint text-xs mt-0.5">
                       {usage[item.id]?.length

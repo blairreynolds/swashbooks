@@ -5,7 +5,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { rowsToState, stateToPayload } from '../../src/lib/plannerModel.js'
-import { guessCategory, categoryOf, ingredientCatalog } from '../../src/lib/plannerCalc.js'
+import { guessCategory, categoryOf, ingredientCatalog, renameIngredient } from '../../src/lib/plannerCalc.js'
 
 let pass = 0, fails = 0
 const out = []
@@ -48,6 +48,28 @@ check('Catalog: one entry per name, any case; blanks skipped', cat.map((c) => c.
 check('Catalog: Inventory wins over drink usage (source + flag)', byName['Lime Juice'].source === 'rd' && byName['Lime Juice'].inInventory)
 check('Catalog: a drink-only name takes its most-used source', byName['Soda Water'].source === 'rd' && !byName['Soda Water'].inInventory)
 check('Catalog: stored category used, else guessed', byName['Gin'].category === 'other' && byName['Lime Juice'].category === 'juices' && byName['Soda Water'].category === 'mixers')
+
+// ── Renaming an Inventory item carries over to drinks ──
+const plan = {
+  inventory: [{ id: 'lime', name: 'Fresh Lime Juice' }, { id: 'k1', name: 'Breakside IPA' }, { id: 'k2', name: 'Breakside IPA' }],
+  drinks: [
+    { id: 'a', ingredients: [{ name: 'Lime Juice', oz: 0.5, source: 'rd' }, { name: 'Cruzan Dark Rum', oz: 1.5, source: 'beam' }] },
+    { id: 'b', ingredients: [{ name: ' lime juice ', oz: 0.75, source: 'you' }] },
+    { id: 'c', ingredients: [{ name: 'Cola', oz: 4, source: 'nick' }] },
+  ],
+}
+let ch = renameIngredient(plan, 'lime', 'Lime Juice', 'Fresh Lime Juice')
+check('Rename reaches every drink using the old name (any case/spacing), and only those', ch.map((c) => c.id).join() === 'a,b', ch.map((c) => c.id).join())
+check('Rename changes only the name, keeping oz, source and the other ingredients',
+  JSON.stringify(ch[0].ingredients) === JSON.stringify([{ name: 'Fresh Lime Juice', oz: 0.5, source: 'rd' }, { name: 'Cruzan Dark Rum', oz: 1.5, source: 'beam' }])
+  && JSON.stringify(ch[1].ingredients) === JSON.stringify([{ name: 'Fresh Lime Juice', oz: 0.75, source: 'you' }]))
+check('Rename trims the new name', renameIngredient(plan, 'lime', 'Lime Juice', '  Fresh Lime Juice ')[0].ingredients[0].name === 'Fresh Lime Juice')
+check('A case-only rename still updates the drinks', renameIngredient(plan, 'lime', 'Lime Juice', 'lime juice').length === 2)
+check('No change when the name is unchanged', renameIngredient(plan, 'lime', 'Lime Juice', 'Lime Juice ').length === 0)
+check('No change for a brand-new row (blank old name)', renameIngredient(plan, 'lime', '', 'Lime Juice').length === 0)
+check('No change when the box is cleared (blank new name)', renameIngredient(plan, 'lime', 'Lime Juice', '  ').length === 0)
+check('No change when another Inventory row still has the old name', renameIngredient(plan, 'k2', 'Breakside IPA', 'Breakside Pils').length === 0)
+check('Nothing to do when no drink uses the old name', renameIngredient(plan, 'lime', 'Orgeat', 'BG Reynolds Orgeat').length === 0)
 
 // ── Database: the column, its check, and the year copy ──
 const REPO = fileURLToPath(new URL('../..', import.meta.url))
