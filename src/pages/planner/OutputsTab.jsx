@@ -146,64 +146,69 @@ function containerTotals(bars) {
 }
 const containerText = (list) => list.map((c) => `${c.count} × ${VESSELS[c.vessel] ?? c.vessel} (${fmtInt(c.vesselOz)} oz)`).join(' + ')
 
+// A plain sheet: one row per ingredient, the mix's name, gallons and
+// containers on its first row; no borders, alternate mixes lightly shaded.
+const oz1 = (n) => (Math.round(n * 10) / 10).toLocaleString('en-US')
 function PrepList({ state }) {
   const mixes = calcPrep(state).filter((m) => m.totalOz > 0)
   if (!mixes.length) return <Empty>No mixes to make yet. Add mixes on the Prep tab and pick them as an ingredient in active drinks.</Empty>
   const all = containerTotals(mixes.flatMap((m) => m.bars))
   const totalOz = mixes.reduce((s, m) => s + m.totalOz, 0)
+  const th = 'px-3 py-1.5 text-left text-[11px] uppercase tracking-wider text-faint font-semibold whitespace-nowrap'
+  const td = 'px-3 py-1 whitespace-nowrap'
+  const num = `${td} text-right font-mono tabular-nums`
   return (
-    <>
-      <div className="card">
+    <div className="bg-card rounded-lg p-4 print:p-0 overflow-x-auto">
+      <div className="mb-3">
         <div className="font-display text-lg">{state.event.name} — Prep List</div>
-        <div className="text-faint text-sm">
-          {mixes.length} mixes · {gal(totalOz)} gal in all, incl. the {state.event.overageMix}% mix overage
-        </div>
-        {all.length > 0 && <div className="text-sm mt-2"><span className="text-faint">Containers to have ready:</span> <span className="font-semibold">{containerText(all)}</span></div>}
+        <div className="text-faint text-sm">Totals include the {state.event.overageMix}% mix overage.</div>
       </div>
-      {mixes.map((m) => {
-        const containers = containerTotals(m.bars)
-        return (
-          <div key={m.mix.id} className="card break-inside-avoid">
-            <div className="flex items-baseline justify-between gap-3 flex-wrap mb-2">
-              <div>
-                <div className="font-display text-xl">{m.mix.name.trim() || '(unnamed mix)'}</div>
-                <div className="text-faint text-sm">For {m.uses.map((u) => u.drink.name.trim()).join(', ')} · {fmtInt(m.servings)} servings</div>
-              </div>
-              <div className="text-right">
-                <div className="font-mono text-lg">{gal(m.totalOz)} gal</div>
-                <div className="text-faint text-xs">{fmtInt(m.totalOz)} oz</div>
-              </div>
-            </div>
-            {m.hasRecipe ? (
-              <table className="tbl">
-                <thead>
-                  <tr><th>Ingredient</th><th>Source</th><th className="td-num">Per gallon</th><th className="td-num">Total to use</th></tr>
-                </thead>
-                <tbody>
-                  {m.ingredients.map((ing) => (
-                    <tr key={ing.name}>
-                      <td className="font-semibold">{ing.name}</td>
-                      <td><SourceBadge source={ing.source} /></td>
-                      <td className="td-num">{(Math.round(ing.perGallon * 10) / 10).toLocaleString('en-US')} oz</td>
-                      <td className="td-num">{ozGal(ing.totalOz)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <div className="text-amber text-sm">No recipe yet — add its ingredients on the Prep tab.</div>
-            )}
-            <div className="mt-3 pt-2 border-t border-bdr text-sm">
-              <span className="text-faint">Containers:</span>{' '}
-              {containers.length
-                ? <><span className="font-semibold">{containerText(containers)}</span><span className="text-faint"> — {m.bars.map((r) => `${r.bar.name} ${r.containers}`).join(', ')}</span></>
-                : <span className="text-faint">not on a bar yet</span>}
-            </div>
-            {m.mix.notes && <div className="text-faint text-xs mt-1">📌 {m.mix.notes}</div>}
-          </div>
-        )
-      })}
-    </>
+      <table className="w-full text-sm border-collapse">
+        <thead>
+          <tr>
+            <th className={th}>Mix</th><th className={`${th} text-right`}>Make</th><th className={th}>Ingredient</th><th className={th}>Source</th>
+            <th className={`${th} text-right`}>Per gallon</th><th className={`${th} text-right`}>Total</th><th className={`${th} text-right`}>Total (gal)</th><th className={th}>Containers</th>
+          </tr>
+        </thead>
+        {mixes.map((m, g) => {
+          const rows = m.hasRecipe ? m.ingredients : [null]
+          const containers = containerTotals(m.bars)
+          return (
+            <tbody key={m.mix.id} className={`break-inside-avoid ${g % 2 ? '' : 'bg-card2'}`}>
+              {rows.map((ing, i) => (
+                <tr key={i}>
+                  <td className={`${td} font-semibold ${i ? '' : 'pt-2.5'}`}>{i ? '' : m.mix.name.trim() || '(unnamed mix)'}</td>
+                  <td className={`${num} ${i ? '' : 'pt-2.5 font-semibold'}`}>{i ? '' : `${gal(m.totalOz)} gal`}</td>
+                  {ing ? (
+                    <>
+                      <td className={`${td} ${i ? '' : 'pt-2.5'}`}>{ing.name}</td>
+                      <td className={`${td} text-muted ${i ? '' : 'pt-2.5'}`}>{SOURCES[ing.source]?.label ?? ing.source}</td>
+                      <td className={`${num} ${i ? '' : 'pt-2.5'}`}>{oz1(ing.perGallon)} oz</td>
+                      <td className={`${num} ${i ? '' : 'pt-2.5'}`}>{fmtInt(ing.totalOz)} oz</td>
+                      <td className={`${num} text-muted ${i ? '' : 'pt-2.5'}`}>{gal(ing.totalOz)}</td>
+                    </>
+                  ) : (
+                    <td colSpan={5} className={`${td} pt-2.5 text-amber`}>No recipe yet (Prep tab)</td>
+                  )}
+                  <td className={`${td} ${i ? '' : 'pt-2.5'}`}>
+                    {i ? '' : containers.length ? containerText(containers) : <span className="text-faint">not on a bar</span>}
+                  </td>
+                </tr>
+              ))}
+              <tr aria-hidden="true"><td colSpan={8} className="h-2" /></tr>
+            </tbody>
+          )
+        })}
+        <tfoot>
+          <tr className="font-semibold">
+            <td className={`${td} pt-3`}>All mixes</td>
+            <td className={`${num} pt-3`}>{gal(totalOz)} gal</td>
+            <td colSpan={5} />
+            <td className={`${td} pt-3`}>{containerText(all)}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
   )
 }
 
@@ -305,74 +310,43 @@ function BarSheets({ state }) {
   })
 }
 
+// One menu page per bar: the drinks it pours, with their descriptions, and
+// what's on tap. Each bar prints on its own page.
 function MenuBrief({ state }) {
   const bars = state.bars
-    .map((bar) => ({
-      bar,
-      drinks: activeDrinks(state, bar).map(({ d }) => d),
-      onTap: tapList(state, bar).filter((t) => t.name),
-    }))
+    .map((bar) => {
+      const seen = new Set()
+      const drinks = activeDrinks(state, bar).map(({ d }) => d).filter((d) => !seen.has(d.id) && seen.add(d.id))
+      const onTap = [...new Set(tapList(state, bar).map((t) => t.name).filter(Boolean))]
+      return { bar, drinks, onTap }
+    })
     .filter((b) => b.drinks.length || b.onTap.length)
-  if (!bars.length) return <Empty>Assign drinks or kegs to bars to generate the menu brief.</Empty>
-  return (
-    <>
-      <div className="card">
-        <div className="font-display text-lg">{state.event.name} — Menu Brief</div>
-        <div className="text-faint text-sm">For graphic design. Each bar's assigned drinks with full descriptions and garnish.</div>
+  if (!bars.length) return <Empty>Assign drinks or kegs to bars to make their menus.</Empty>
+  return bars.map(({ bar, drinks, onTap }) => (
+    <div key={bar.id} className="rounded-lg border border-bdr bg-card px-8 py-10 text-center break-inside-avoid print:border-0 print:px-0 print:py-6 print:break-after-page print:last:break-after-auto">
+      <div className="text-faint text-xs uppercase tracking-[0.3em]">{state.event.name}</div>
+      <div className="font-display text-4xl mt-2">{bar.name}</div>
+      {bar.location && <div className="text-faint text-sm mt-1">{bar.location}</div>}
+      <div className="mx-auto my-6 w-16 border-t border-gold" />
+      <div className="flex flex-col gap-6 max-w-xl mx-auto">
+        {drinks.map((d) => (
+          <div key={d.id}>
+            <div className="font-display text-2xl">
+              {d.name.trim()}
+              {d.type === 'na' && <span className="ml-2 align-middle text-xs uppercase tracking-wider text-faint font-sans">non-alcoholic</span>}
+            </div>
+            {d.description && <div className="text-muted mt-1 leading-relaxed">{d.description}</div>}
+          </div>
+        ))}
       </div>
-      {bars.map(({ bar, drinks, onTap }) => (
-        <div key={bar.id} className="card break-inside-avoid">
-          <div className="flex items-baseline justify-between gap-3 mb-3 pb-2 border-b border-bdr flex-wrap">
-            <div>
-              <div className="font-display text-xl">{bar.name}</div>
-              <div className="text-faint text-sm">{bar.location}</div>
-            </div>
-            <div className="flex gap-1.5 flex-wrap">
-              {bar.equipment.map((e) => <span key={e} className="chip chip-muted">{e}</span>)}
-            </div>
-          </div>
-          <div className="flex flex-col gap-2">
-            {drinks.map((d, i) => {
-              const isNA = d.type === 'na'
-              return (
-                <div
-                  key={`${d.id}-${i}`}
-                  className="grid grid-cols-[1fr_auto] gap-4 p-3 rounded bg-card2"
-                  style={{ borderLeft: `3px solid ${isNA ? SOURCES.rd.color : 'var(--gold)'}` }}
-                >
-                  <div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="font-semibold">{d.name}</span>
-                      {isNA && <SourceBadge source="rd" />}
-                    </div>
-                    {d.description
-                      ? <div className="text-sm text-muted">{d.description}</div>
-                      : <div className="text-xs text-faint italic">No description added</div>}
-                  </div>
-                  <div className="text-right">
-                    {d.garnish && (
-                      <>
-                        <div className="text-[10px] uppercase tracking-wider text-faint font-semibold">Garnish</div>
-                        <div className="text-sm">{d.garnish}</div>
-                      </>
-                    )}
-                    <div className="text-xs text-faint mt-1">{d.servingOz} oz</div>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-          {onTap.length > 0 && (
-            <div className={`p-3 rounded bg-card2 ${drinks.length ? 'mt-2' : ''}`} style={{ borderLeft: '3px solid var(--amber)' }}>
-              <div className="text-[10px] uppercase tracking-wider text-faint font-semibold mb-1">On tap</div>
-              <div className="text-sm">{[...new Set(onTap.map((t) => t.name))].join(' · ')}</div>
-            </div>
-          )}
-          {bar.notes && <div className="text-faint text-xs mt-3 pt-2 border-t border-bdr">📌 {bar.notes}</div>}
+      {onTap.length > 0 && (
+        <div className="max-w-xl mx-auto mt-8">
+          <div className="text-faint text-xs uppercase tracking-[0.3em] mb-2">On tap</div>
+          <div className="font-display text-xl">{onTap.join(' · ')}</div>
         </div>
-      ))}
-    </>
-  )
+      )}
+    </div>
+  ))
 }
 
 const VIEWS = { beam: BeamOrder, shopping: ShoppingList, distribution: Distribution, preplist: PrepList, barsheet: BarSheets, menubrief: MenuBrief }

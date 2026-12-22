@@ -145,7 +145,7 @@ export default function Planner() {
 
   return (
     <>
-      <div className="flex items-center justify-between gap-3 flex-wrap">
+      <div className="flex items-center justify-between gap-3 flex-wrap print:hidden">
         <div className="section-title">Bar planner — {activeYear.label}</div>
         <SaveIndicator save={store.save} onReload={async () => { await store.flushAll(); store.load({ quiet: true }) }} />
       </div>
