@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { rowsToState, stateToPayload } from '../../src/lib/plannerModel.js'
 import {
   calcPrep, expandIngredient, findMix, ingredientCatalog, calcTotalMixOz, sourceOf, setIngredientSource,
-  calcShoppingList, calcByBar, calcNeededIngredients, effectiveServings, getServingsPerCocktail,
+  calcShoppingList, calcByBar, calcNeededIngredients, effectiveServings, getServingsPerCocktail, mixContainers,
 } from '../../src/lib/plannerCalc.js'
 
 let pass = 0, fails = 0
@@ -100,10 +100,15 @@ check('Recipe per gallon keeps the proportions', near(grog.ingredients[0].perGal
 check('Recipe totals for the event add up to the mix', near(grog.ingredients.reduce((s, i) => s + i.totalOz, 0), grog.totalOz))
 check('Per serving: the mix plus what\'s poured at the bar', grog.uses.find((u) => u.drink.id === 'grog').others.map((i) => i.name).join() === 'Dark Rum')
 const alpha = grog.bars.find((r) => r.bar.id === 'a')
-check('Containers per bar: both drinks\' mix at one bar, rounded up', alpha && near(alpha.oz, (25 + 20) * 3 * 1.1) && alpha.containers === Math.ceil((45 * 3.3) / 32), alpha && `${alpha.oz} ${alpha.containers}`)
+check('Per bar: both drinks\' mix together, one Stor\'n Pour + backup gallon jugs for the rest', alpha && near(alpha.oz, (25 + 20) * 3 * 1.1) && alpha.snp === 1 && alpha.gallons === Math.ceil((148.5 - 32) / 128), alpha && `${alpha.oz} ${alpha.snp} ${alpha.gallons}`)
+const ev = { snpOz: 32, galOz: 128 }
+const mc = (oz) => { const c = mixContainers(ev, oz); return `${c.snp}+${c.gallons}` }
+const sizes = [0, 20, 32, 33, 160, 161, 1000]
+check('Containers: a Stor\'n Pour holds the first 32 oz, then whole gallon jugs', sizes.map(mc).join() === '0+0,1+0,1+0,1+1,1+1,1+2,1+8', sizes.map(mc).join())
+check('A mix\'s totals add up its bars', grog.snp === grog.bars.length && grog.gallons === grog.bars.reduce((t, r) => t + r.gallons, 0))
 const toddy = prep[1]
 check('A mix with no recipe still shows how much to make', !toddy.hasRecipe && near(toddy.totalOz, 10 * 1.1) && !toddy.ingredients.length)
-check('A bar serving from cans gets its mix in gallon jugs', toddy.bars[0].vessel === 'gallon' && toddy.bars[0].vesselOz === 128)
+check('A bar whose serving vessel is cans still gets one Stor\'n Pour of the mix', toddy.bars[0].snp === 1 && toddy.bars[0].gallons === 0)
 check('Setup\'s total mix volume is all the mixes to make', near(calcTotalMixOz(state), grog.totalOz + toddy.totalOz))
 const off = calcPrep({ ...state, drinks: state.drinks.map((d) => (d.id === 'grog' ? { ...d, active: false } : d)) })[0]
 check('An inactive drink makes no mix', off.uses.map((u) => u.drink.id).join() === 'grogna' && near(off.totalOz, 20 * 3 * 1.1))

@@ -138,6 +138,8 @@ select.input option { background: var(--card2); }
 .tbl td { padding: 8px 10px; border-bottom: 1px solid var(--card2); vertical-align: middle; }
 .tbl tbody tr:hover { background: var(--card2); }
 .td-num { font-family: var(--ff-mono); text-align: right; white-space: nowrap; }
+/* A number column's header lines up with its numbers (.tbl th alone is more specific). */
+.tbl th.td-num { text-align: right; font-family: inherit; }
 
 .chip {
   display: inline-block;

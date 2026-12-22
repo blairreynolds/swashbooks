@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { VESSELS, calcPrep, ingredientCatalog, isMix, renameIngredient } from '../../lib/plannerCalc'
+import { calcPrep, ingredientCatalog, isMix, renameIngredient } from '../../lib/plannerCalc'
 import { NumField, ConfirmButton, SourceSelect, IngredientPicker } from './widgets'
 import { fmtInt } from '../../lib/format'
 
@@ -13,7 +13,7 @@ const gal = (oz) => (oz / 128).toFixed(oz >= 1280 ? 0 : 1)
 const amount = (oz) => (oz >= 64 ? `${fmtInt(oz)} oz · ${gal(oz)} gal` : `${oz1(oz)} oz`)
 const label = (s) => String(s ?? '').trim() || '(unnamed)'
 
-function MixCard({ row, m, plan, store, catalog }) {
+function MixCard({ row, m, plan, store, catalog, snpOz }) {
   const set = (patch) => store.update('planner_drinks', row.id, patch)
   const ingredients = row.ingredients ?? []
   const setIng = (i, patch) => set({ ingredients: ingredients.map((ing, j) => (j === i ? { ...ing, ...patch } : ing)) })
@@ -128,21 +128,31 @@ function MixCard({ row, m, plan, store, catalog }) {
 
       {m.uses.length > 0 && (
         <div>
-          <div className="text-faint text-[10px] uppercase tracking-widest font-semibold mb-1">Containers to fill</div>
+          <div className="text-faint text-[10px] uppercase tracking-widest font-semibold mb-1">
+            Containers to fill — one Stor'n Pour per bar ({fmtInt(snpOz)} oz), the rest in backup gallon jugs
+          </div>
           {m.bars.length ? (
             <table className="tbl">
               <thead>
-                <tr><th>Bar</th><th>Container</th><th className="td-num">How many</th><th className="td-num">Mix</th></tr>
+                <tr><th>Bar</th><th className="td-num">Stor'n Pour</th><th className="td-num">Backup gallon jugs</th><th className="td-num">Mix</th></tr>
               </thead>
               <tbody>
                 {m.bars.map((r) => (
-                  <tr key={`${r.bar.id}:${r.vessel}`}>
+                  <tr key={r.bar.id}>
                     <td className="font-semibold">{r.bar.name}</td>
-                    <td>{VESSELS[r.vessel] ?? r.vessel} <span className="text-faint text-xs">({fmtInt(r.vesselOz)} oz)</span></td>
-                    <td className="td-num font-semibold">{r.containers}</td>
+                    <td className="td-num font-semibold">{r.snp}</td>
+                    <td className="td-num font-semibold">{r.gallons}</td>
                     <td className="td-num text-muted">{amount(r.oz)}</td>
                   </tr>
                 ))}
+                {m.bars.length > 1 && (
+                  <tr>
+                    <td className="text-faint">All bars</td>
+                    <td className="td-num font-semibold">{m.snp}</td>
+                    <td className="td-num font-semibold">{m.gallons}</td>
+                    <td className="td-num text-muted">{amount(m.totalOz)}</td>
+                  </tr>
+                )}
               </tbody>
             </table>
           ) : (
@@ -195,7 +205,7 @@ export default function PrepTab({ store, state }) {
       )}
 
       {prep.map((m) => rows[m.mix.id] && (
-        <MixCard key={m.mix.id} row={rows[m.mix.id]} m={m} plan={plan} store={store} catalog={catalog} />
+        <MixCard key={m.mix.id} row={rows[m.mix.id]} m={m} plan={plan} store={store} catalog={catalog} snpOz={state.event.snpOz} />
       ))}
     </>
   )

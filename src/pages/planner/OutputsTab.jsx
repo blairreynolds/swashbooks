@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { SOURCES, VESSELS, TAP_EQUIPMENT, hasTaps, calcShoppingList, calcByBar, calcServingsAtBar, findInventory, calcPrep } from '../../lib/plannerCalc'
+import { SOURCES, TAP_EQUIPMENT, hasTaps, calcShoppingList, calcByBar, calcServingsAtBar, findInventory, calcPrep, mixContainers } from '../../lib/plannerCalc'
 import { SourceBadge } from './widgets'
 import { fmtInt } from '../../lib/format'
 
@@ -134,17 +134,11 @@ function ShoppingList({ state }) {
 }
 
 // Every mix to make: its ingredients for the whole event and the containers
-// to fill. Container counts are the bars' counts added up (each bar's are
-// rounded up on their own, so that's what actually gets filled).
+// to fill: one Stor'n Pour per bar it goes to, the rest in backup gallon jugs.
 const gal = (oz) => (oz / 128).toFixed(oz >= 1280 ? 0 : 1)
 const ozGal = (oz) => (oz >= 64 ? `${fmtInt(oz)} oz · ${gal(oz)} gal` : `${(Math.round(oz * 10) / 10).toLocaleString('en-US')} oz`)
-const VESSEL_ORDER = ['snp', 'gallon', 'bucket']
-function containerTotals(bars) {
-  const by = {}
-  for (const r of bars) by[r.vessel] = { vessel: r.vessel, vesselOz: r.vesselOz, count: (by[r.vessel]?.count ?? 0) + r.containers }
-  return VESSEL_ORDER.map((v) => by[v]).filter(Boolean)
-}
-const containerText = (list) => list.map((c) => `${c.count} × ${VESSELS[c.vessel] ?? c.vessel} (${fmtInt(c.vesselOz)} oz)`).join(' + ')
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
+const containerText = ({ snp, gallons }) => [snp ? plural(snp, "Stor'n Pour", "Stor'n Pours") : '', gallons ? plural(gallons, 'gallon jug', 'gallon jugs') : ''].filter(Boolean).join(' + ')
 
 // A plain sheet: one row per ingredient, the mix's name, gallons and
 // containers on its first row; no borders, alternate mixes lightly shaded.
@@ -152,7 +146,7 @@ const oz1 = (n) => (Math.round(n * 10) / 10).toLocaleString('en-US')
 function PrepList({ state }) {
   const mixes = calcPrep(state).filter((m) => m.totalOz > 0)
   if (!mixes.length) return <Empty>No mixes to make yet. Add mixes on the Prep tab and pick them as an ingredient in active drinks.</Empty>
-  const all = containerTotals(mixes.flatMap((m) => m.bars))
+  const all = { snp: mixes.reduce((s, m) => s + m.snp, 0), gallons: mixes.reduce((s, m) => s + m.gallons, 0) }
   const totalOz = mixes.reduce((s, m) => s + m.totalOz, 0)
   const th = 'px-3 py-1.5 text-left text-[11px] uppercase tracking-wider text-faint font-semibold whitespace-nowrap'
   const td = 'px-3 py-1 whitespace-nowrap'
@@ -161,7 +155,7 @@ function PrepList({ state }) {
     <div className="bg-card rounded-lg p-4 print:p-0 overflow-x-auto">
       <div className="mb-3">
         <div className="font-display text-lg">{state.event.name} — Prep List</div>
-        <div className="text-faint text-sm">Totals include the {state.event.overageMix}% mix overage.</div>
+        <div className="text-faint text-sm">Totals include the {state.event.overageMix}% mix overage. Containers: one Stor'n Pour ({fmtInt(state.event.snpOz)} oz) per bar per mix, the rest in backup gallon jugs.</div>
       </div>
       <table className="w-full text-sm border-collapse">
         <thead>
@@ -172,7 +166,6 @@ function PrepList({ state }) {
         </thead>
         {mixes.map((m, g) => {
           const rows = m.hasRecipe ? m.ingredients : [null]
-          const containers = containerTotals(m.bars)
           return (
             <tbody key={m.mix.id} className={`break-inside-avoid ${g % 2 ? '' : 'bg-card2'}`}>
               {rows.map((ing, i) => (
@@ -191,7 +184,7 @@ function PrepList({ state }) {
                     <td colSpan={5} className={`${td} pt-2.5 text-amber`}>No recipe yet (Prep tab)</td>
                   )}
                   <td className={`${td} ${i ? '' : 'pt-2.5'}`}>
-                    {i ? '' : containers.length ? containerText(containers) : <span className="text-faint">not on a bar</span>}
+                    {i ? '' : m.bars.length ? containerText(m) : <span className="text-faint">not on a bar</span>}
                   </td>
                 </tr>
               ))}
@@ -244,7 +237,20 @@ function Distribution({ state }) {
                 </tr>
               )
             }
-            const isLiquid = ing.isMix || !['beam', 'nick'].includes(ing.source) || ing.name.toLowerCase().includes('mix')
+            if (ing.isMix) {
+              const c = mixContainers(state.event, ing.oz)
+              return (
+                <tr key={ing.name}>
+                  <td className="font-semibold">{ing.name}</td>
+                  <td><span className="chip chip-gold whitespace-nowrap" title="Made ahead (Prep tab)">Pre-made mix</span></td>
+                  <td className="td-num">{fmtInt(ing.oz)}</td>
+                  <td className="td-num">—</td>
+                  <td className="td-num">{c.snp}</td>
+                  <td className="td-num text-faint">{c.gallons}</td>
+                </tr>
+              )
+            }
+            const isLiquid = !['beam', 'nick'].includes(ing.source) || ing.name.toLowerCase().includes('mix')
             return (
               <tr key={ing.name}>
                 <td className="font-semibold">{ing.name}</td>

@@ -343,14 +343,19 @@ export function findInventory(state, name) {
 }
 
 // ── Prep: how much of each mix to make, and where it goes ──
-const mixVessel = (vessel) => (['snp', 'gallon', 'bucket'].includes(vessel) ? vessel : 'gallon') // bottle/can/keg bars get gallon jugs
-const VESSEL_OZ = (event, vessel) => ({ snp: event.snpOz, gallon: event.galOz, bucket: event.bucketOz }[vessel])
+// Each bar gets one Stor'n Pour of each mix it pours, and the rest in gallon
+// jugs as backup (to refill the Stor'n Pour from).
+export function mixContainers(event, oz) {
+  if (!(oz > 0)) return { snp: 0, gallons: 0 }
+  return { snp: 1, gallons: Math.ceil(Math.max(0, oz - event.snpOz) / event.galOz - 1e-9) }
+}
 
 // One entry per mix, in the mixes' order:
 //   { mix, hasRecipe, servings, totalOz (incl. mix overage),
 //     ingredients: [{ name, source, oz (for one batch), perGallon, totalOz }],
 //     uses: [{ drink, mixOz, others: [ingredient], servings }],
-//     bars: [{ bar, vessel, vesselOz, oz, containers, servings }] }
+//     bars: [{ bar, oz, servings, snp, gallons }],   (mixContainers, per bar)
+//     snp, gallons }                                  (all bars together)
 // Servings come from the bar assignments (as everywhere else); an active
 // cocktail on no bar counts at its full share.
 export function calcPrep(state) {
@@ -372,18 +377,17 @@ export function calcPrep(state) {
           const srv = effectiveServings(state, a, bar.id)
           if (!srv) continue
           servings += srv
-          const vessel = mixVessel(a.vessel)
-          const k = `${bar.id}:${vessel}`
-          const row = bars.get(k) ?? { bar, vessel, oz: 0, servings: 0 }
+          const row = bars.get(bar.id) ?? { bar, oz: 0, servings: 0 }
           row.oz += srv * mixOz * over
           row.servings += srv
-          bars.set(k, row)
+          bars.set(bar.id, row)
         }
       }
       if (!servings && drink.type === 'cocktail' && !getBarsServingDrink(state, drink.id).length) servings = getServingsPerCocktail(state)
       uses.push({ drink, mixOz, servings, others: ings.filter((i) => nameKey(i.name) && nameKey(i.name) !== nameKey(mix.name) && Number(i.oz) > 0) })
     }
     const totalOz = uses.reduce((s, u) => s + u.servings * u.mixOz * over, 0)
+    const barRows = [...bars.values()].map((r) => ({ ...r, ...mixContainers(state.event, r.oz) }))
     return {
       mix,
       hasRecipe: partsOz > 0,
@@ -394,10 +398,9 @@ export function calcPrep(state) {
         perGallon: (Number(p.oz) / partsOz) * 128, totalOz: (Number(p.oz) / partsOz) * totalOz,
       })),
       uses,
-      bars: [...bars.values()].map((r) => {
-        const vesselOz = VESSEL_OZ(state.event, r.vessel)
-        return { ...r, vesselOz, containers: Math.ceil(r.oz / vesselOz) }
-      }),
+      bars: barRows,
+      snp: barRows.reduce((s, r) => s + r.snp, 0),
+      gallons: barRows.reduce((s, r) => s + r.gallons, 0),
     }
   })
 }
