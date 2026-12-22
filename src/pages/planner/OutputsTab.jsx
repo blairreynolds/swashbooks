@@ -15,6 +15,11 @@ const Empty = ({ children }) => <div className="card text-faint text-sm text-cen
 
 const byOzDesc = (a, b) => b.oz - a.oz
 
+// The bar's assigned drinks that are switched on (inactive ones are hidden everywhere).
+const activeDrinks = (state, bar) => bar.drinks
+  .map((a) => ({ a, d: state.drinks.find((x) => x.id === a.drinkId) }))
+  .filter(({ d }) => d?.active)
+
 // Every tap on a bar, in order, with the keg's name (or null if it's empty).
 function tapList(state, bar) {
   if (!hasTaps(bar.equipment) || !bar.tapCount) return []
@@ -89,8 +94,9 @@ function ShoppingList({ state }) {
   const sections = SHOPPING_SECTIONS
     .map((sec) => ({ ...sec, items: Object.values(list[sec.key] || {}).sort(byOzDesc) }))
     .filter((sec) => sec.items.length)
-  if (!sections.length) return <Empty>Add drinks with ingredients to generate a shopping list.</Empty>
-  return sections.map((sec) => (
+  const venue = Object.values(list.venue || {}).filter((it) => it.oz > 0).sort(byOzDesc)
+  if (!sections.length && !venue.length) return <Empty>Add drinks with ingredients to generate a shopping list.</Empty>
+  return <>{sections.map((sec) => (
     <div key={sec.key} className="card">
       <div className="flex items-baseline justify-between mb-2">
         <span className="font-semibold" style={{ color: SOURCES[sec.key].color }}>{sec.label}</span>
@@ -113,7 +119,17 @@ function ShoppingList({ state }) {
         </tbody>
       </table>
     </div>
-  ))
+  ))}
+    {venue.length > 0 && (
+      <div className="card">
+        <div className="flex items-baseline justify-between mb-2">
+          <span className="font-semibold" style={{ color: SOURCES.venue.color }}>From the venue's taps — unlimited, nothing to buy</span>
+          <span className="text-faint text-xs">{venue.length} items</span>
+        </div>
+        <div className="text-sm text-muted">{venue.map((it) => `${it.name} (about ${fmtInt(it.oz)} oz)`).join(' · ')}</div>
+      </div>
+    )}
+  </>
 }
 
 function Distribution({ state }) {
@@ -127,9 +143,7 @@ function Distribution({ state }) {
         <span className="text-faint text-sm">{bar.location}</span>
       </div>
       <div className="flex gap-1.5 flex-wrap mb-2">
-        {bar.drinks.filter((a) => a.drinkId).map((a) => {
-          const d = state.drinks.find((x) => x.id === a.drinkId)
-          if (!d) return null
+        {activeDrinks(state, bar).map(({ a, d }) => {
           const srv = a.override > 0 ? a.override : Math.round(calcServingsAtBar(state, a.drinkId, bar.id))
           return <span key={a.id} className="chip chip-green">{d.name}: {srv} srv</span>
         })}
@@ -140,6 +154,16 @@ function Distribution({ state }) {
         </thead>
         <tbody>
           {[...ingredients].sort(byOzDesc).map((ing) => {
+            if (ing.source === 'venue') {
+              return (
+                <tr key={ing.name}>
+                  <td className="font-semibold">{ing.name}</td>
+                  <td><SourceBadge source={ing.source} /></td>
+                  <td className="td-num text-faint">{fmtInt(ing.oz)}</td>
+                  <td colSpan={3} className="text-faint text-xs">On the venue's tap — nothing to send</td>
+                </tr>
+              )
+            }
             const isLiquid = !['beam', 'nick'].includes(ing.source) || ing.name.toLowerCase().includes('mix')
             return (
               <tr key={ing.name}>
@@ -162,7 +186,7 @@ function Distribution({ state }) {
 function BarSheets({ state }) {
   if (!state.bars.length) return <Empty>No bars yet.</Empty>
   return state.bars.map((bar) => {
-    const drinks = bar.drinks.map((a) => state.drinks.find((d) => d.id === a.drinkId)).filter(Boolean)
+    const drinks = activeDrinks(state, bar).map(({ d }) => d)
     return (
       <div key={bar.id} className="card break-inside-avoid">
         <div className="flex justify-between items-baseline mb-3 gap-4">
@@ -210,7 +234,7 @@ function MenuBrief({ state }) {
   const bars = state.bars
     .map((bar) => ({
       bar,
-      drinks: bar.drinks.map((a) => state.drinks.find((d) => d.id === a.drinkId)).filter(Boolean),
+      drinks: activeDrinks(state, bar).map(({ d }) => d),
       onTap: tapList(state, bar).filter((t) => t.name),
     }))
     .filter((b) => b.drinks.length || b.onTap.length)

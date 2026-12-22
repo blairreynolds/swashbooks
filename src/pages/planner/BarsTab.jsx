@@ -73,12 +73,17 @@ function AssignmentRow({ a, bar, drinks, state, store }) {
   const set = (patch) => store.update('planner_assignments', a.id, patch)
   const calc = a.drink_id ? Math.round(calcServingsAtBar(state, a.drink_id, bar.id)) : 0
   const overridden = Number(a.override_servings) > 0
+  // A shot is poured from the bottle, so it starts there instead of a Stor'n Pour.
+  const pickDrink = (id) => {
+    const shot = drinks.find((d) => d.id === id)?.type === 'shot'
+    set(shot && a.vessel === 'snp' ? { drink_id: id, vessel: 'bottle' } : { drink_id: id })
+  }
   return (
     <div className="grid grid-cols-[1fr_84px_120px_90px_32px] gap-2 items-center">
-      <select className="input" value={a.drink_id ?? ''} onChange={(e) => set({ drink_id: e.target.value || null })}>
+      <select className="input" value={a.drink_id ?? ''} onChange={(e) => pickDrink(e.target.value || null)}>
         <option value="">— Select drink —</option>
         {drinks.map((d) => (
-          <option key={d.id} value={d.id}>{d.name || '(unnamed)'}{d.active ? '' : ' (inactive)'}</option>
+          <option key={d.id} value={d.id}>{d.name || '(unnamed)'}{d.type === 'shot' ? ' (shot)' : ''}</option>
         ))}
       </select>
       <div className="font-mono text-xs text-muted text-right" title={overridden ? 'Overridden' : 'Auto-calculated'}>
@@ -101,7 +106,12 @@ function AssignmentRow({ a, bar, drinks, state, store }) {
   )
 }
 
-function BarCard({ bar, assignments, taps, kegs, usage, drinks, state, store }) {
+function BarCard({ bar, assignments: all, taps, kegs, usage, drinks, state, store }) {
+  // Only active drinks show here; an inactive drink's assignment is kept (it
+  // comes back if the drink is switched on) but hidden and serves nothing.
+  const activeIds = new Set(drinks.map((d) => d.id))
+  const assignments = all.filter((a) => !a.drink_id || activeIds.has(a.drink_id))
+  const hidden = all.length - assignments.length
   const set = (patch) => store.update('planner_bars', bar.id, patch)
   const weight = Number(bar.volume_weight) || 1
   const equipment = bar.equipment ?? []
@@ -127,7 +137,7 @@ function BarCard({ bar, assignments, taps, kegs, usage, drinks, state, store }) 
   }
 
   function addAssignment() {
-    const sort = Math.max(-1, ...assignments.map((a) => a.sort_order ?? 0)) + 1
+    const sort = Math.max(-1, ...all.map((a) => a.sort_order ?? 0)) + 1
     store.insert('planner_assignments', { bar_id: bar.id, drink_id: null, vessel: 'snp', override_servings: 0, sort_order: sort })
   }
 
@@ -140,7 +150,6 @@ function BarCard({ bar, assignments, taps, kegs, usage, drinks, state, store }) 
           placeholder="Bar name"
           onChange={(e) => set({ name: e.target.value })}
         />
-        <button type="button" className="btn btn-sm" onClick={addAssignment}>+ Assign drink</button>
         <ConfirmButton onConfirm={() => store.remove('planner_bars', bar.id)}>Remove bar</ConfirmButton>
       </div>
 
@@ -198,7 +207,15 @@ function BarCard({ bar, assignments, taps, kegs, usage, drinks, state, store }) 
       {hasTaps(equipment) && <TapsEditor bar={bar} taps={taps} kegs={kegs} usage={usage} store={store} />}
 
       <div className="flex flex-col gap-1.5">
-        <div className="text-faint text-xs">Drink assignments</div>
+        <div className="flex items-center gap-3">
+          <span className="text-faint text-xs">Drink assignments</span>
+          <button type="button" className="btn btn-sm print:hidden" onClick={addAssignment}>+ Assign drink</button>
+          {hidden > 0 && (
+            <span className="text-faint text-xs" title="Switch a drink back on (Drinks tab) and its assignment returns">
+              {hidden} inactive {hidden === 1 ? 'drink' : 'drinks'} hidden
+            </span>
+          )}
+        </div>
         {assignments.length > 0 && (
           <div className="grid grid-cols-[1fr_84px_120px_90px_32px] gap-2 text-[10px] uppercase tracking-wider text-faint">
             <span>Drink</span><span className="text-right">Auto-calc</span><span>Vessel</span><span>Override</span><span />
@@ -221,7 +238,7 @@ export default function BarsTab({ store, state }) {
   const { plan } = store
   const bySort = (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)
   const bars = [...plan.bars].sort(bySort)
-  const drinks = [...plan.drinks].sort(bySort)
+  const drinks = [...plan.drinks].filter((d) => d.active).sort(bySort) // inactive drinks aren't offered or shown
   const kegs = [...plan.inventory].filter(isKeg).sort(bySort)
   const usage = tapsByKeg(state)
 

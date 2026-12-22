@@ -1,10 +1,27 @@
-import { DRINK_TYPES, ingredientCatalog } from '../../lib/plannerCalc'
-import { Field, NumField, ConfirmButton, SourceBadge, SourceSelect, JumpChips, IngredientPicker } from './widgets'
+import { DRINK_TYPES, PREP, ingredientCatalog, defaultPrep, prepOf } from '../../lib/plannerCalc'
+import { Field, NumField, ConfirmButton, SourceSelect, JumpChips, IngredientPicker } from './widgets'
 
 const NEW_DRINK = {
   cocktail: { serving_oz: 5, ingredients: [{ name: '', oz: 1.5, source: 'beam' }] },
+  shot: { serving_oz: 1.5, ingredients: [{ name: '', oz: 1.5, source: 'sponsor' }] },
   beer: { serving_oz: 12, ingredients: [{ name: '', oz: 12, source: 'nick' }] },
   na: { serving_oz: 12, ingredients: [{ name: '', oz: 8, source: 'rd' }] },
+}
+
+// Whether an ingredient goes in the pre-made mix or is poured at the bar.
+function PrepSelect({ ing, plan, onChange }) {
+  const auto = PREP[defaultPrep(ing, plan)]
+  return (
+    <select
+      className="input"
+      value={ing.prep === 'mix' || ing.prep === 'site' ? ing.prep : ''}
+      title="Pre-mix: made ahead in the batch (Prep tab). On site: poured at the bar."
+      onChange={(e) => onChange(e.target.value || undefined)}
+    >
+      <option value="">Auto: {auto}</option>
+      {Object.entries(PREP).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+    </select>
+  )
 }
 
 function DrinkCard({ d, store, catalog }) {
@@ -12,6 +29,12 @@ function DrinkCard({ d, store, catalog }) {
   const ingredients = d.ingredients ?? []
   const setIng = (i, patch) => set({ ingredients: ingredients.map((ing, j) => (j === i ? { ...ing, ...patch } : ing)) })
   const total = ingredients.reduce((s, i) => s + (Number(i.oz) || 0), 0)
+  const premixOz = ingredients.reduce((s, i) => s + (String(i.name ?? '').trim() && prepOf(i, store.plan) === 'mix' ? Number(i.oz) || 0 : 0), 0)
+  const setPrep = (i, prep) => set({ ingredients: ingredients.map((ing, j) => {
+    if (j !== i) return ing
+    const { prep: _old, ...rest } = ing // eslint-disable-line no-unused-vars
+    return prep ? { ...rest, prep } : rest
+  }) })
 
   return (
     <div id={`drink-${d.id}`} className="card relative focus-within:z-20 flex flex-col gap-3 scroll-mt-20" style={d.active ? undefined : { opacity: 0.6 }}>
@@ -43,7 +66,7 @@ function DrinkCard({ d, store, catalog }) {
 
       <div className="flex flex-col gap-1.5">
         <div className="grid grid-cols-[1fr_90px_150px_130px_32px] gap-2 text-[10px] uppercase tracking-wider text-faint">
-          <span>Ingredient</span><span>oz / serving</span><span>Source</span><span /><span />
+          <span>Ingredient</span><span>oz / serving</span><span>Source</span><span>Prep</span><span />
         </div>
         {ingredients.map((ing, i) => (
           <div key={i} className="grid grid-cols-[1fr_90px_150px_130px_32px] gap-2 items-center">
@@ -55,7 +78,7 @@ function DrinkCard({ d, store, catalog }) {
             />
             <NumField value={ing.oz} min="0" step="0.25" onChange={(v) => setIng(i, { oz: v })} />
             <SourceSelect value={ing.source || 'you'} onChange={(v) => setIng(i, { source: v })} />
-            <span><SourceBadge source={ing.source || 'you'} /></span>
+            <PrepSelect ing={ing} plan={store.plan} onChange={(p) => setPrep(i, p)} />
             <button
               type="button"
               className="btn btn-sm btn-danger"
@@ -78,6 +101,9 @@ function DrinkCard({ d, store, catalog }) {
         <div className="text-right">
           <div className="text-faint text-xs">Total per serving</div>
           <div className="font-mono text-lg">{total.toFixed(2)} oz</div>
+          {premixOz > 0 && premixOz < total && (
+            <div className="text-faint text-xs">{premixOz.toFixed(2)} oz pre-mix + {(total - premixOz).toFixed(2)} oz on site</div>
+          )}
         </div>
       </div>
     </div>
@@ -102,10 +128,11 @@ export default function DrinksTab({ store }) {
   return (
     <>
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <p className="text-faint text-sm">Recipes — amounts are per single serving. Only active cocktails share the even serving split.</p>
+        <p className="text-faint text-sm">Recipes — amounts are per single serving. Only active cocktails share the even serving split. Prep says what goes in the pre-made mix (Prep tab) and what's poured at the bar.</p>
         <div className="flex gap-2 print:hidden">
           <button className="btn" onClick={() => addDrink('beer')}>+ Beer/Wine</button>
           <button className="btn" onClick={() => addDrink('na')}>+ N/A</button>
+          <button className="btn" onClick={() => addDrink('shot')} title="Poured straight from the bottle">+ Shot</button>
           <button className="btn btn-primary" onClick={() => addDrink('cocktail')}>+ Cocktail</button>
         </div>
       </div>

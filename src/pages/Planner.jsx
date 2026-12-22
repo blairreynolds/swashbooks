@@ -8,6 +8,7 @@ import SetupTab from './planner/SetupTab'
 import BarsTab from './planner/BarsTab'
 import DrinksTab from './planner/DrinksTab'
 import InventoryTab from './planner/InventoryTab'
+import PrepTab from './planner/PrepTab'
 import OutputsTab from './planner/OutputsTab'
 
 const TABS = [
@@ -15,6 +16,7 @@ const TABS = [
   { key: 'bars', label: 'Bars', Component: BarsTab },
   { key: 'drinks', label: 'Drinks', Component: DrinksTab },
   { key: 'inventory', label: 'Inventory', Component: InventoryTab },
+  { key: 'prep', label: 'Prep', Component: PrepTab },
   { key: 'outputs', label: 'Outputs', Component: OutputsTab },
 ]
 

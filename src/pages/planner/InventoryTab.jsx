@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useApp } from '../../lib/AppContext'
-import { calcNeededIngredients, calcShoppingList, ozPerUnit, isKeg, tapsByKeg, INGREDIENT_CATEGORIES, guessCategory, renameIngredient } from '../../lib/plannerCalc'
+import { calcNeededIngredients, calcShoppingList, ozPerUnit, isKeg, tapsByKeg, INGREDIENT_CATEGORIES, guessCategory, renameIngredient, setIngredientSource } from '../../lib/plannerCalc'
 import { stageOf } from '../../lib/sponsors'
 import { NumField, SourceSelect } from './widgets'
 import { fmtInt } from '../../lib/format'
@@ -15,6 +15,15 @@ function NeededCells({ item, neededOz, bottleOz, onTaps }) {
       <>
         <td className="td-num text-muted" title="One keg, on one tap">1</td>
         <td className={`td-num font-semibold ${short > 0 ? 'text-gold' : 'text-grn'}`}>{short > 0 ? `+${short}` : '✓'}</td>
+      </>
+    )
+  }
+  // On the venue's taps: unlimited, nothing to bring.
+  if (item.source === 'venue') {
+    return (
+      <>
+        <td className="td-num text-muted" title={neededOz > 0 ? `About ${fmtInt(neededOz)} oz poured` : 'Not used by any active recipe yet'}>Unlimited</td>
+        <td className="td-num text-faint" title="The venue provides it on tap">venue</td>
       </>
     )
   }
@@ -67,7 +76,7 @@ export default function InventoryTab({ store, state }) {
   const shopping = calcShoppingList(state)
   const untracked = Object.values(shopping)
     .flatMap((bySrc) => Object.values(bySrc))
-    .filter((it) => it.oz > 0 && !tracked.has(it.name.trim().toLowerCase()))
+    .filter((it) => it.oz > 0 && it.source !== 'venue' && !tracked.has(it.name.trim().toLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name))
 
   function addItem(defaults = {}) {
@@ -93,6 +102,15 @@ export default function InventoryTab({ store, state }) {
     if (changes.length) setNote({ id: item.id, text: `Renamed in ${changes.length} ${changes.length === 1 ? 'drink' : 'drinks'}.` })
   }
 
+  // Marking an item as on the venue's taps (or taking it off) marks it in the drinks too.
+  function setSource(item, source) {
+    set(item.id, { source })
+    if (source !== 'venue' && item.source !== 'venue') return
+    const changes = setIngredientSource(plan, item.name, source)
+    changes.forEach((c) => store.update('planner_drinks', c.id, { ingredients: c.ingredients }))
+    if (changes.length) setNote({ id: item.id, text: `Source updated in ${changes.length} ${changes.length === 1 ? 'drink' : 'drinks'}.` })
+  }
+
   // A second keg of the same beer is its own row, so it can go on its own tap.
   const anotherKeg = (k) => addItem({
     name: k.name, source: k.source, unit: k.unit, notes: k.notes ?? '',
@@ -103,7 +121,7 @@ export default function InventoryTab({ store, state }) {
     <>
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <p className="text-faint text-sm">
-          On hand vs. needed. "Needed" is shown in each item's own unit — oz, or bottles at {bottleOz} oz each. Kegs are one row per keg, and each goes on one tap; In hand is 1 once it's arrived.
+          On hand vs. needed. "Needed" is shown in each item's own unit — oz, or bottles at {bottleOz} oz each. Kegs are one row per keg, and each goes on one tap; In hand is 1 once it's arrived. Source "Venue (on tap)" is unlimited from the venue (soda gun, cola, hot water) and is never bought.
         </p>
         <span className="flex gap-2 print:hidden">
           <button className="btn" onClick={() => addItem({ unit: 'kegs', source: 'sponsor', category: 'beer' })} title="A keg item, ready to put on a bar's taps">+ Add keg</button>
@@ -143,7 +161,7 @@ export default function InventoryTab({ store, state }) {
                     </div>
                   )}
                 </td>
-                <td><SourceSelect className="min-w-36" value={item.source} onChange={(v) => set(item.id, { source: v })} /></td>
+                <td><SourceSelect className="min-w-36" value={item.source} onChange={(v) => setSource(item, v)} /></td>
                 <td>
                   <select
                     className={`input min-w-36 ${item.category ? '' : 'text-faint'}`}

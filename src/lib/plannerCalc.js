@@ -23,9 +23,21 @@ export const SOURCES = {
   you:     { label: 'You Buy', color: '#3d8c5e' },
   nick:    { label: 'Bar Manager', color: '#9060c0' },
   sponsor: { label: 'Sponsored', color: '#c87030' },
+  // Unlimited, on tap from the venue (soda gun, cola, hot water): never bought or counted.
+  venue:   { label: 'Venue (on tap)', color: '#3aa6a0' },
+}
+export const isVenue = (x) => x?.source === 'venue'
+// The source an ingredient counts under: its own, unless its Inventory row
+// (same name, any case) is on the venue's taps.
+export function sourceOf(state, ing) {
+  const name = String(ing?.name ?? '').trim().toLowerCase()
+  const inv = name && state?.inventory?.find((i) => String(i.name ?? '').trim().toLowerCase() === name)
+  return isVenue(inv) ? 'venue' : (ing?.source || 'you')
 }
 
-export const DRINK_TYPES = { cocktail: 'Cocktail', beer: 'Beer/Wine', na: 'Non-Alcoholic' }
+// Shots are poured straight from the bottle; like beer and N/A they don't
+// share the even cocktail split.
+export const DRINK_TYPES = { cocktail: 'Cocktail', shot: 'Shot', beer: 'Beer/Wine', na: 'Non-Alcoholic' }
 
 export const TAPS = 'Taps'
 export const KEGERATOR = 'Kegerator' // a portable tap: same tap count and kegs as Taps
@@ -86,6 +98,21 @@ export function renameIngredient({ inventory = [], drinks = [] }, itemId, from, 
     const ings = d.ingredients ?? []
     if (!ings.some((ing) => key(ing.name) === key(from))) continue
     out.push({ id: d.id, ingredients: ings.map((ing) => (key(ing.name) === key(from) ? { ...ing, name: next } : ing)) })
+  }
+  return out
+}
+
+// Marking an Inventory item as on the venue's taps (or taking it off) carries
+// over to the drinks that use it, so their Source shows it too. Returns
+// [{ id, ingredients }] for each drink that changes.
+export function setIngredientSource({ drinks = [] }, name, source) {
+  const key = (s) => String(s ?? '').trim().toLowerCase()
+  if (!key(name) || !source) return []
+  const out = []
+  for (const d of drinks) {
+    const ings = d.ingredients ?? []
+    if (!ings.some((ing) => key(ing.name) === key(name) && ing.source !== source)) continue
+    out.push({ id: d.id, ingredients: ings.map((ing) => (key(ing.name) === key(name) ? { ...ing, source } : ing)) })
   }
   return out
 }
@@ -168,6 +195,8 @@ export function calcServingsAtBar(state, drinkId, barId) {
 }
 
 export function effectiveServings(state, assignment, barId) {
+  // An inactive drink serves nothing, even with an override (the Bars tab hides it).
+  if (!state.drinks.find((d) => d.id === assignment.drinkId)?.active) return 0
   if (assignment.override > 0) return assignment.override
   return calcServingsAtBar(state, assignment.drinkId, barId)
 }
@@ -192,6 +221,7 @@ export function calcNeededIngredients(state) {
       const drink = state.drinks.find((d) => d.id === a.drinkId)
       if (!drink) return
       const servings = effectiveServings(state, a, bar.id)
+      if (!servings) return // inactive drink: nothing to list
       ;(drink.ingredients || []).forEach((ing) => add(ing, servings))
     })
   })
@@ -213,11 +243,13 @@ export function calcByBar(state) {
       const drink = state.drinks.find((d) => d.id === a.drinkId)
       if (!drink) return
       const servings = effectiveServings(state, a, bar.id)
+      if (!servings) return // inactive drink: nothing to list
       ;(drink.ingredients || []).forEach((ing) => {
         if (!ing.name) return
         const key = ing.name
-        if (!ingredients[key]) ingredients[key] = { name: key, source: ing.source, oz: 0 }
-        ingredients[key].oz += ing.oz * servings * overageFor(state, ing.source)
+        const src = sourceOf(state, ing)
+        if (!ingredients[key]) ingredients[key] = { name: key, source: src, oz: 0 }
+        ingredients[key].oz += ing.oz * servings * overageFor(state, src)
       })
     })
     return { bar, ingredients: Object.values(ingredients) }
@@ -231,7 +263,7 @@ export function calcShoppingList(state) {
 
   const addIng = (ing, servings) => {
     if (!ing.name) return
-    const src = ing.source || 'you'
+    const src = sourceOf(state, ing)
     if (!bySource[src]) bySource[src] = {}
     if (!bySource[src][ing.name]) bySource[src][ing.name] = { name: ing.name, oz: 0, source: src }
     bySource[src][ing.name].oz += ing.oz * servings * overageFor(state, src)
@@ -242,6 +274,7 @@ export function calcShoppingList(state) {
       const drink = state.drinks.find((d) => d.id === a.drinkId)
       if (!drink) return
       const servings = effectiveServings(state, a, bar.id)
+      if (!servings) return // inactive drink: nothing to list
       ;(drink.ingredients || []).forEach((ing) => addIng(ing, servings))
     })
   })
@@ -273,4 +306,90 @@ export function ozPerUnit(unit, bottleOz) {
 
 export function findInventory(state, name) {
   return state.inventory.find((i) => i.name.toLowerCase() === name.toLowerCase())
+}
+
+// ── Prep: the pre-made mix vs. what's poured on site ──
+// Each drink ingredient is either in the pre-made mix ('mix') or poured at the
+// bar ('site'). A drink ingredient can say so (ing.prep); otherwise liquor,
+// beer/wine, soda and mixers, garnish and anything on the venue's taps are
+// poured on site, and syrups, juices and everything else go in the mix.
+export const PREP = { mix: 'Pre-mix', site: 'On site' }
+const SITE_CATEGORIES = ['spirits', 'beer', 'mixers', 'garnish']
+
+export function defaultPrep(ing, state) {
+  if (sourceOf(state, ing) === 'venue') return 'site'
+  const inv = state?.inventory ? findInventory(state, String(ing.name ?? '').trim()) : null
+  return SITE_CATEGORIES.includes(categoryOf(inv ?? { name: ing.name })) ? 'site' : 'mix'
+}
+export const prepOf = (ing, state) => (ing.prep === 'mix' || ing.prep === 'site' ? ing.prep : defaultPrep(ing, state))
+
+// Mix goes out in Stor'n Pours, gallon jugs or buckets; a bar serving from
+// bottles, cans or a keg gets its mix in gallon jugs.
+const mixVessel = (vessel) => (['snp', 'gallon', 'bucket'].includes(vessel) ? vessel : 'gallon')
+const VESSEL_OZ = (event, vessel) => ({ snp: event.snpOz, gallon: event.galOz, bucket: event.bucketOz }[vessel])
+
+// Batches of pre-made mix for the event. Drinks whose mixes have the same
+// ingredients in the same proportions share one batch (e.g. a cocktail and
+// its N/A version). Servings come from the bar assignments (the same numbers
+// as everywhere else); an active cocktail on no bar counts at its full share.
+// Totals include the mix overage. Returns
+//   { batches: [{ key, drinks: [{ drink, mixOz, site, servings }], ingredients:
+//       [{ name, source, perGallon, oz }], totalOz, servings,
+//       bars: [{ bar, vessel, oz, containers, vesselOz, servings }] }],
+//     noPrep: [drink] }   (active drinks with nothing to pre-mix)
+export function calcPrep(state) {
+  const over = 1 + (Number(state.event.overageMix) || 0) / 100
+  const active = state.drinks.filter((d) => d.active)
+  const batches = new Map()
+  const noPrep = []
+
+  for (const drink of active) {
+    const ings = (drink.ingredients ?? []).filter((i) => String(i.name ?? '').trim() && Number(i.oz) > 0)
+    const mix = ings.filter((i) => prepOf(i, state) === 'mix')
+    const site = ings.filter((i) => prepOf(i, state) === 'site')
+    const mixOz = Math.round(mix.reduce((s, i) => s + Number(i.oz), 0) * 1e4) / 1e4
+    if (!mixOz) { noPrep.push(drink); continue }
+
+    // Same names in the same proportions = same batch.
+    const key = mix.map((i) => `${i.name.trim().toLowerCase()}:${(Number(i.oz) / mixOz).toFixed(3)}`).sort().join('|')
+    const b = batches.get(key) ?? { key, drinks: [], parts: mix.map((i) => ({ name: i.name.trim(), source: sourceOf(state, i), share: Number(i.oz) / mixOz })), bars: new Map() }
+
+    let servings = 0
+    for (const bar of state.bars) {
+      for (const a of bar.drinks ?? []) {
+        if (a.drinkId !== drink.id) continue
+        const srv = effectiveServings(state, a, bar.id)
+        if (!srv) continue
+        servings += srv
+        const vessel = mixVessel(a.vessel)
+        const k = `${bar.id}:${vessel}`
+        const row = b.bars.get(k) ?? { bar, vessel, oz: 0, servings: 0 }
+        row.oz += srv * mixOz * over
+        row.servings += srv
+        b.bars.set(k, row)
+      }
+    }
+    if (!servings && drink.type === 'cocktail' && !getBarsServingDrink(state, drink.id).length) {
+      servings = getServingsPerCocktail(state) // active, on no bar yet
+    }
+    b.drinks.push({ drink, mixOz, site, servings })
+    batches.set(key, b)
+  }
+
+  const out = [...batches.values()].map((b) => {
+    const totalOz = b.drinks.reduce((s, d) => s + d.servings * d.mixOz * over, 0)
+    return {
+      key: b.key,
+      drinks: b.drinks,
+      servings: b.drinks.reduce((s, d) => s + d.servings, 0),
+      totalOz,
+      ingredients: b.parts.map((p) => ({ name: p.name, source: p.source, perGallon: p.share * 128, oz: p.share * totalOz })),
+      bars: [...b.bars.values()].map((r) => {
+        const vesselOz = VESSEL_OZ(state.event, r.vessel)
+        return { ...r, vesselOz, containers: Math.ceil(r.oz / vesselOz) }
+      }),
+    }
+  }).sort((x, y) => y.totalOz - x.totalOz)
+
+  return { batches: out, noPrep }
 }
