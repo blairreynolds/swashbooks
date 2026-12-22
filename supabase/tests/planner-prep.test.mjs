@@ -1,13 +1,14 @@
-// Prep (pre-made mix vs. poured on site), the venue's taps, shot drinks and
-// inactive drinks — the pure calc, plus migration 015 on the real 001–015
-// chain and the year copy (PGlite). Made-up recipes. Run: npm run test:db
+// Pre-made mixes (a mix with sub-ingredients, used by drinks as an
+// ingredient), the venue's taps, shot drinks and inactive drinks — the pure
+// calc, plus migrations 015–016 on the real chain and the year copy (PGlite).
+// Made-up recipes. Run: npm run test:db
 import { PGlite } from '@electric-sql/pglite'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { rowsToState, stateToPayload } from '../../src/lib/plannerModel.js'
 import {
-  calcPrep, prepOf, defaultPrep, sourceOf, setIngredientSource, calcShoppingList, calcByBar,
-  calcNeededIngredients, effectiveServings, getServingsPerCocktail,
+  calcPrep, expandIngredient, findMix, ingredientCatalog, calcTotalMixOz, sourceOf, setIngredientSource,
+  calcShoppingList, calcByBar, calcNeededIngredients, effectiveServings, getServingsPerCocktail,
 } from '../../src/lib/plannerCalc.js'
 
 let pass = 0, fails = 0
@@ -15,7 +16,7 @@ const out = []
 const check = (label, cond, detail = '') => { cond ? pass++ : fails++; out.push(`${cond ? 'PASS' : 'FAIL'}  ${label}${detail ? '  [' + detail + ']' : ''}`) }
 const near = (a, b, tol = 0.01) => Math.abs(a - b) <= tol
 
-const I = (name, oz, source, prep) => ({ name, oz, source, ...(prep ? { prep } : {}) })
+const I = (name, oz, source) => ({ name, oz, source })
 const drink = (id, type, name, ingredients, active = true) => ({ id, event_year_id: 'y', type, name, active, serving_oz: 5, description: '', garnish: '', notes: '', ingredients, sort_order: 0 })
 const plan = {
   settings: { event_year_id: 'y', attendees: 100, drinks_per: 2, snp_oz: 32, gal_oz: 128, bucket_oz: 512, bottle_oz: 25.4, overage_spirits: 10, overage_mix: 10, overage_garnish: 20 },
@@ -24,13 +25,16 @@ const plan = {
     { id: 'b', name: 'Bravo', volume_weight: 1, equipment: [], sort_order: 1, tap_count: 0 },
   ],
   drinks: [
-    drink('grog', 'cocktail', 'Grog', [I('Orange Juice', 2, 'rd'), I('Honey Syrup', 1, 'you'), I('Dark Rum', 1.5, 'beam')]),
-    drink('grogna', 'na', 'Grog N/A', [I('orange juice', 2, 'rd'), I('Honey Syrup', 1, 'you'), I('Soda Water', 2, 'you')]),
+    // Grog Mix: 2 parts orange juice to 1 part honey syrup, in a batch of 6 oz
+    drink('gmix', 'mix', 'Grog Mix', [I('Orange Juice', 4, 'rd'), I('Honey Syrup', 2, 'you')]),
+    drink('tmix', 'mix', 'Toddy Mix', []), // no recipe yet
+    drink('grog', 'cocktail', 'Grog', [I('Grog Mix', 3, 'you'), I('Dark Rum', 1.5, 'beam')]),
+    drink('grogna', 'na', 'Grog N/A', [I(' grog mix', 3, 'you'), I('Soda Water', 2, 'you')]),
     drink('cola', 'cocktail', 'Rum & Cola', [I('Dark Rum', 1.5, 'beam'), I('Cola', 4, 'nick')]),
     drink('shot', 'shot', 'Rum shot', [I('White Rum', 1.5, 'sponsor')]),
     drink('off', 'cocktail', 'Retired', [I('Lime Juice', 1, 'rd'), I('Gin', 1.5, 'beam')], false),
     drink('loose', 'cocktail', 'Not on a bar', [I('Lime Juice', 1, 'rd'), I('Gin', 1.5, 'beam')]),
-    drink('toddy', 'cocktail', 'Toddy', [I('Lemon Juice', 1, 'rd'), I('Whiskey', 1.5, 'beam'), I('Hot Water', 2, 'venue'), I('Bitters', 0.1, 'you', 'site')]),
+    drink('toddy', 'cocktail', 'Toddy', [I('Toddy Mix', 1, 'you'), I('Whiskey', 1.5, 'beam'), I('Hot Water', 2, 'venue')]),
   ],
   assignments: [
     { id: 'a1', bar_id: 'a', drink_id: 'grog', vessel: 'snp', override_servings: 0, sort_order: 0 },
@@ -45,6 +49,7 @@ const plan = {
     { id: 'i1', name: 'Dark Rum', source: 'beam', unit: 'bottles', category: null, sort_order: 0 },
     { id: 'i2', name: 'Cola', source: 'venue', unit: 'oz', category: null, sort_order: 1 },
     { id: 'i3', name: 'Honey Syrup', source: 'you', unit: 'oz', category: 'syrups', sort_order: 2 },
+    { id: 'i4', name: 'Grog Mix', source: 'you', unit: 'oz', category: null, sort_order: 3 },
   ],
   taps: [],
 }
@@ -52,7 +57,7 @@ const state = rowsToState(plan, { label: 'Test' })
 
 // ── Inactive drinks and shots ──
 const perCocktail = getServingsPerCocktail(state) // grog, cola, loose, toddy = 4 active cocktails
-check('A shot and an N/A drink don\'t take a share of the cocktail split', near(perCocktail, 200 / 4), perCocktail)
+check('A shot, an N/A drink and a mix don\'t take a share of the cocktail split', near(perCocktail, 200 / 4), perCocktail)
 check('An inactive drink serves nothing, even with an override', effectiveServings(state, { drinkId: 'off', override: 99 }, 'b') === 0)
 check('An inactive drink adds nothing to what\'s needed', !calcNeededIngredients(state)['gin'] || near(calcNeededIngredients(state)['gin'], 1.5 * 50 * 1.1), JSON.stringify(calcNeededIngredients(state)['gin']))
 check('An inactive drink leaves no 0 oz rows on a bar\'s list', !calcByBar(state).find((r) => r.bar.id === 'b').ingredients.some((i) => i.name === 'Lime Juice'))
@@ -67,30 +72,41 @@ const marked = setIngredientSource(plan, 'COLA ', 'venue')
 check('Marking an Inventory item venue marks it in the drinks that use it, and only those', marked.map((c) => c.id).join() === 'cola' && marked[0].ingredients[1].source === 'venue' && marked[0].ingredients[0].source === 'beam')
 check('Nothing to change when the drinks already match', setIngredientSource({ drinks: [{ id: 'x', ingredients: [{ name: 'Cola', source: 'venue' }] }] }, 'Cola', 'venue').length === 0)
 
-// ── What goes in the pre-made mix ──
-check('Juices and syrups default to the mix', defaultPrep({ name: 'Orange Juice' }, state) === 'mix' && defaultPrep({ name: 'Honey Syrup' }, state) === 'mix')
-check('Liquor, soda, beer and garnish default to on site', ['Dark Rum', 'Soda Water', 'IPA', 'Mint sprig'].every((n) => defaultPrep({ name: n }, state) === 'site'))
-check('A venue item is always on site', defaultPrep({ name: 'Cola' }, state) === 'site' && defaultPrep({ name: 'Mystery', source: 'venue' }, state) === 'site')
-check('An ingredient\'s own choice beats the default', prepOf({ name: 'Bitters', prep: 'site' }, state) === 'site' && prepOf({ name: 'Dark Rum', prep: 'mix' }, state) === 'mix')
+// ── Mixes: the bars get the mix, buying counts what's in it ──
+check('A drink ingredient naming a mix (any case/spacing) is that mix', findMix(state, ' GROG mix ')?.id === 'gmix' && !findMix(state, 'Orange Juice'))
+const ex = expandIngredient(state, { name: 'Grog Mix', oz: 3, source: 'you' })
+check('A mix breaks down into its sub-ingredients, scaled to the amount used', ex.length === 2 && near(ex[0].oz, 2) && near(ex[1].oz, 1) && ex[0].source === 'rd')
+check('A mix with no recipe yet counts as itself', expandIngredient(state, { name: 'Toddy Mix', oz: 1 })[0].name === 'Toddy Mix')
+const grogSrv = 50 + 20 // Grog at the even split over two bars; the N/A has an override of 20
+const shop2 = calcShoppingList(state)
+check('Shopping counts what\'s in the mix (Grog + N/A), with mix overage', near(shop2.rd['Orange Juice'].oz, grogSrv * 2 * 1.1) && near(shop2.you['Honey Syrup'].oz, grogSrv * 1 * 1.1), shop2.rd['Orange Juice']?.oz)
+check('…and never the mix itself', !Object.values(shop2).some((g) => g['Grog Mix'] || g[' grog mix']))
+check('…except a mix with no recipe yet', shop2.you['Toddy Mix'] && near(shop2.you['Toddy Mix'].oz, 10 * 1.1))
+const alphaOut = calcByBar(state).find((r) => r.bar.id === 'a').ingredients
+check('The bar gets the mix whole, marked as a mix, not its juices', alphaOut.find((i) => i.name === 'Grog Mix')?.isMix && !alphaOut.some((i) => i.name === 'Orange Juice'))
+const need = calcNeededIngredients(state)
+check('Inventory needs both the made mix (for a row counting it) and what goes in it', near(need['grog mix'], grogSrv * 3 * 1.1) && near(need['orange juice'], grogSrv * 2 * 1.1), `${need['grog mix']} ${need['orange juice']}`)
+const cat2 = ingredientCatalog(plan)
+check('The ingredient picker lists mixes as their own group', cat2.find((c) => c.name === 'Grog Mix')?.category === 'mix' && cat2.find((c) => c.name === 'Grog Mix').isMix)
+check('A mix\'s own picker offers no mixes', !ingredientCatalog(plan, { mixes: false }).some((c) => c.isMix || c.name === 'Grog Mix'))
 
-const { batches, noPrep } = calcPrep(state)
-const grog = batches.find((b) => b.drinks.some((d) => d.drink.id === 'grog'))
-check('A drink and its N/A version with the same mix share one batch', grog && grog.drinks.map((d) => d.drink.id).sort().join() === 'grog,grogna')
-const grogSrv = 50 + 20 // grog at the even split over two bars; N/A has an override of 20
-check('Batch servings come from the bar assignments', near(grog.servings, grogSrv), grog.servings)
-check('Batch total = servings x mix per serving x mix overage', near(grog.totalOz, grogSrv * 3 * 1.1), grog.totalOz)
-const oj = grog.ingredients.find((i) => i.name.toLowerCase() === 'orange juice')
-check('Recipe per gallon keeps the proportions (2 : 1 of 3 oz)', near(oj.perGallon, 128 * 2 / 3) && near(grog.ingredients.find((i) => i.name === 'Honey Syrup').perGallon, 128 / 3))
-check('The mix leaves out the liquor and the soda', grog.ingredients.length === 2 && grog.drinks.find((d) => d.drink.id === 'grog').site[0].name === 'Dark Rum')
+const prep = calcPrep(state)
+check('One entry per mix, in order', prep.map((m) => m.mix.id).join() === 'gmix,tmix')
+const grog = prep[0]
+check('A mix used by a drink and its N/A version', grog.uses.map((u) => u.drink.id).sort().join() === 'grog,grogna')
+check('Mix servings come from the bar assignments', near(grog.servings, grogSrv), grog.servings)
+check('Mix to make = servings x mix per serving x mix overage', near(grog.totalOz, grogSrv * 3 * 1.1), grog.totalOz)
+check('Recipe per gallon keeps the proportions', near(grog.ingredients[0].perGallon, 128 * 2 / 3) && near(grog.ingredients[1].perGallon, 128 / 3))
+check('Recipe totals for the event add up to the mix', near(grog.ingredients.reduce((s, i) => s + i.totalOz, 0), grog.totalOz))
+check('Per serving: the mix plus what\'s poured at the bar', grog.uses.find((u) => u.drink.id === 'grog').others.map((i) => i.name).join() === 'Dark Rum')
 const alpha = grog.bars.find((r) => r.bar.id === 'a')
 check('Containers per bar: both drinks\' mix at one bar, rounded up', alpha && near(alpha.oz, (25 + 20) * 3 * 1.1) && alpha.containers === Math.ceil((45 * 3.3) / 32), alpha && `${alpha.oz} ${alpha.containers}`)
-const toddy = batches.find((b) => b.drinks.some((d) => d.drink.id === 'toddy'))
+const toddy = prep[1]
+check('A mix with no recipe still shows how much to make', !toddy.hasRecipe && near(toddy.totalOz, 10 * 1.1) && !toddy.ingredients.length)
 check('A bar serving from cans gets its mix in gallon jugs', toddy.bars[0].vessel === 'gallon' && toddy.bars[0].vesselOz === 128)
-check('Ingredients marked on site stay out of the mix', toddy.ingredients.map((i) => i.name).join() === 'Lemon Juice')
-const loose = batches.find((b) => b.drinks.some((d) => d.drink.id === 'loose'))
-check('An active cocktail on no bar counts at its full share, with no containers', loose && near(loose.servings, perCocktail) && !loose.bars.length)
-check('Drinks with nothing to pre-mix are listed apart', noPrep.map((d) => d.id).sort().join() === 'cola,shot', noPrep.map((d) => d.id).join())
-check('Inactive drinks aren\'t prepped', !batches.some((b) => b.drinks.some((d) => d.drink.id === 'off')) && !noPrep.some((d) => d.id === 'off'))
+check('Setup\'s total mix volume is all the mixes to make', near(calcTotalMixOz(state), grog.totalOz + toddy.totalOz))
+const off = calcPrep({ ...state, drinks: state.drinks.map((d) => (d.id === 'grog' ? { ...d, active: false } : d)) })[0]
+check('An inactive drink makes no mix', off.uses.map((u) => u.drink.id).join() === 'grogna' && near(off.totalOz, 20 * 3 * 1.1))
 
 // ── Database: shots, venue and prep survive saving and the year copy ──
 const REPO = fileURLToPath(new URL('../..', import.meta.url))
@@ -110,8 +126,8 @@ await db.exec(`
 `)
 for (const m of ['001_init', '002_import_presets', '003_planner', '004_crew_budget_lines', '005_sponsors', '006_tab_permissions',
   '007_function_hardening', '008_sponsor_stage_follow_ups', '009_sponsor_email', '011_pitch_voice', '012_planner_taps',
-  '013_one_tap_per_keg', '014_inventory_category', '015_shot_drinks']) await db.exec(read(`supabase/migrations/${m}.sql`))
-await db.exec(read('supabase/migrations/015_shot_drinks.sql')) // re-runnable
+  '013_one_tap_per_keg', '014_inventory_category', '015_shot_drinks', '016_mix_drinks']) await db.exec(read(`supabase/migrations/${m}.sql`))
+await db.exec(read('supabase/migrations/016_mix_drinks.sql')) // re-runnable
 await db.exec(`grant usage on schema public, auth, storage to authenticated, anon;
   grant all on all tables in schema public to authenticated, anon;`)
 const PLANNER = 'b0000000-0000-0000-0000-000000000002'
@@ -132,7 +148,7 @@ async function as(who, sql, params) {
 }
 
 let r = await as(PLANNER, 'select planner_replace($1, $2)', [Y27, JSON.stringify(stateToPayload(state))])
-check('Planner crew can save a plan with a shot, venue items and prep choices', r.ok, r.error)
+check('Planner crew can save a plan with mixes, a shot and venue items', r.ok, r.error)
 r = await as(PLANNER, `update planner_drinks set type = 'mojito' where name = 'Rum shot'`)
 check('A drink type outside the list is still refused', !r.ok)
 const full = async (y) => {
@@ -152,10 +168,9 @@ const s28 = rowsToState(await full(Y28), { label: 'Ball 2028' })
 const d28 = (name) => s28.drinks.find((d) => d.name === name)
 check('Copying to another year keeps the shot', r.ok && d28('Rum shot')?.type === 'shot', r.error)
 check('…the venue source', d28('Toddy').ingredients.find((i) => i.name === 'Hot Water').source === 'venue' && s28.inventory.find((i) => i.name === 'Cola').source === 'venue')
-check('…and each ingredient\'s prep choice (automatic ones stay automatic)',
-  d28('Toddy').ingredients.find((i) => i.name === 'Bitters').prep === 'site' && !('prep' in d28('Toddy').ingredients.find((i) => i.name === 'Lemon Juice')))
+check('…and the mixes with their recipes', d28('Grog Mix')?.type === 'mix' && d28('Grog Mix').ingredients.length === 2)
 const p28 = calcPrep(s28)
-check('The copied year preps the same mixes', p28.batches.length === batches.length && near(p28.batches.reduce((s, b) => s + b.totalOz, 0), batches.reduce((s, b) => s + b.totalOz, 0)))
+check('The copied year makes the same mixes', p28.length === prep.length && near(p28.reduce((s, m) => s + m.totalOz, 0), prep.reduce((s, m) => s + m.totalOz, 0)))
 
 console.log(out.join('\n'))
 console.log(`\n${pass} passed, ${fails} failed`)

@@ -92,7 +92,7 @@ export function IngredientPicker({ value, catalog, onChange, onPick }) {
   const [hi, setHi] = useState(-1)
   const listRef = useRef(null)
   const q = filtering ? String(value ?? '').trim().toLowerCase() : ''
-  const groups = INGREDIENT_CATEGORIES
+  const groups = [{ key: 'mix', label: 'Pre-made mixes' }, ...INGREDIENT_CATEGORIES]
     .map((c) => ({
       ...c,
       // While typing, the half-typed name itself (saved as you type) isn't offered back.
@@ -158,8 +158,8 @@ export function IngredientPicker({ value, catalog, onChange, onPick }) {
                   >
                     <span className="truncate">{it.name}</span>
                     <span className="flex items-center gap-1.5 shrink-0">
-                      {!it.inInventory && <span className="text-faint text-[10px]" title="Used in a drink, not on the Inventory tab">not in inventory</span>}
-                      <SourceBadge source={it.source} />
+                      {!it.inInventory && !it.isMix && <span className="text-faint text-[10px]" title="Used in a drink, not on the Inventory tab">not in inventory</span>}
+                      {it.isMix ? <span className="chip chip-gold whitespace-nowrap">Mix</span> : <SourceBadge source={it.source} />}
                     </span>
                   </div>
                 )

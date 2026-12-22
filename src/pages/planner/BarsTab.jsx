@@ -1,4 +1,4 @@
-import { EQUIPMENT_OPTIONS, TAP_EQUIPMENT, hasTaps, tapsLabel, VESSELS, calcServingsAtBar, isKeg, tapsByKeg } from '../../lib/plannerCalc'
+import { isMix, EQUIPMENT_OPTIONS, TAP_EQUIPMENT, hasTaps, tapsLabel, VESSELS, calcServingsAtBar, isKeg, tapsByKeg } from '../../lib/plannerCalc'
 import { Field, NumField, ConfirmButton, JumpChips } from './widgets'
 
 const MAX_TAPS = 30
@@ -238,7 +238,7 @@ export default function BarsTab({ store, state }) {
   const { plan } = store
   const bySort = (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)
   const bars = [...plan.bars].sort(bySort)
-  const drinks = [...plan.drinks].filter((d) => d.active).sort(bySort) // inactive drinks aren't offered or shown
+  const drinks = [...plan.drinks].filter((d) => d.active && !isMix(d)).sort(bySort) // inactive drinks and mixes aren't offered or shown
   const kegs = [...plan.inventory].filter(isKeg).sort(bySort)
   const usage = tapsByKeg(state)
 

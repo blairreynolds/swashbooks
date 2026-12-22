@@ -39,6 +39,29 @@ export function sourceOf(state, ing) {
 // share the even cocktail split.
 export const DRINK_TYPES = { cocktail: 'Cocktail', shot: 'Shot', beer: 'Beer/Wine', na: 'Non-Alcoholic' }
 
+// ── Pre-made mixes ──
+// A mix is a planner_drinks row of type 'mix' whose ingredients are its
+// sub-ingredients (amounts for one batch; only the proportions matter). A
+// drink uses a mix by naming it as an ingredient (same name, any case). The
+// bars get the mix itself (Distribution, Bar Sheets); buying (Shopping List,
+// Beam order, Inventory) counts what's in it. A mix with no recipe yet counts
+// as itself everywhere. Mixes aren't nested: a mix inside a mix is plain.
+export const isMix = (d) => d?.type === 'mix'
+const nameKey = (s) => String(s ?? '').trim().toLowerCase()
+export function findMix(state, name) {
+  const k = nameKey(name)
+  return k ? state.drinks.find((d) => isMix(d) && nameKey(d.name) === k) : undefined
+}
+const partsOf = (mix) => (mix?.ingredients ?? []).filter((i) => nameKey(i.name) && Number(i.oz) > 0)
+// What one drink ingredient is made of: itself, or a mix's sub-ingredients
+// scaled to the amount of mix used.
+export function expandIngredient(state, ing) {
+  const parts = partsOf(findMix(state, ing.name))
+  const total = parts.reduce((s, p) => s + Number(p.oz), 0)
+  if (!total) return [ing]
+  return parts.map((p) => ({ ...p, name: p.name.trim(), oz: (Number(p.oz) / total) * Number(ing.oz) }))
+}
+
 export const TAPS = 'Taps'
 export const KEGERATOR = 'Kegerator' // a portable tap: same tap count and kegs as Taps
 export const TAP_EQUIPMENT = [KEGERATOR, TAPS]
@@ -120,8 +143,14 @@ export function setIngredientSource({ drinks = [] }, name, source) {
 // Every ingredient the plan knows: Inventory items first, then names used in
 // drinks that have no Inventory row (matched by name, any case). Works on rows
 // or state. -> [{ name, source, category, inInventory }], sorted by name.
-export function ingredientCatalog({ inventory = [], drinks = [] }) {
+export function ingredientCatalog({ inventory = [], drinks = [] }, { mixes = true } = {}) {
   const out = new Map()
+  for (const m of drinks) {
+    const name = String(m.name ?? '').trim()
+    if (!isMix(m) || !name || out.has(name.toLowerCase())) continue
+    if (mixes) out.set(name.toLowerCase(), { name, source: 'you', category: 'mix', inInventory: false, isMix: true })
+    else out.set(name.toLowerCase(), null) // keep its name out of a mix's own picker
+  }
   for (const it of inventory) {
     const name = String(it.name ?? '').trim()
     if (!name || out.has(name.toLowerCase())) continue
@@ -142,7 +171,7 @@ export function ingredientCatalog({ inventory = [], drinks = [] }) {
     const source = Object.entries(u.sources).sort((a, b) => b[1] - a[1])[0][0]
     out.set(key, { name: u.name, source, category: guessCategory({ name: u.name }), inInventory: false })
   }
-  return [...out.values()].sort((a, b) => a.name.localeCompare(b.name))
+  return [...out.values()].filter(Boolean).sort((a, b) => a.name.localeCompare(b.name))
 }
 
 // Where each keg is tapped: inventoryId -> [{ barId, barName, tap }], in bar order.
@@ -210,10 +239,15 @@ function overageFor(state, source) {
 // { lowercased ingredient name: oz needed incl. overage }
 export function calcNeededIngredients(state) {
   const needed = {}
-  const add = (ing, servings) => {
-    if (!ing.name) return
-    const key = ing.name.toLowerCase()
+  const addOne = (ing, servings) => {
+    const key = nameKey(ing.name) // trimmed, any case — as the Inventory compare
+    if (!key) return
     needed[key] = (needed[key] || 0) + ing.oz * servings * overageFor(state, ing.source)
+  }
+  const add = (ing, servings) => {
+    const parts = expandIngredient(state, ing)
+    if (parts[0] !== ing) addOne({ ...ing, source: 'you' }, servings) // the made mix (mix overage)
+    parts.forEach((p) => addOne(p, servings))
   }
 
   state.bars.forEach((bar) => {
@@ -235,7 +269,7 @@ export function calcNeededIngredients(state) {
   return needed
 }
 
-// [{ bar, ingredients: [{ name, source, oz }] }]
+// [{ bar, ingredients: [{ name, source, oz, isMix }] }] — what goes out to each bar (mixes whole)
 export function calcByBar(state) {
   return state.bars.map((bar) => {
     const ingredients = {}
@@ -247,8 +281,9 @@ export function calcByBar(state) {
       ;(drink.ingredients || []).forEach((ing) => {
         if (!ing.name) return
         const key = ing.name
-        const src = sourceOf(state, ing)
-        if (!ingredients[key]) ingredients[key] = { name: key, source: src, oz: 0 }
+        const mix = !!findMix(state, ing.name)
+        const src = mix ? 'you' : sourceOf(state, ing)
+        if (!ingredients[key]) ingredients[key] = { name: key, source: src, oz: 0, isMix: mix }
         ingredients[key].oz += ing.oz * servings * overageFor(state, src)
       })
     })
@@ -256,12 +291,13 @@ export function calcByBar(state) {
   })
 }
 
-// { source: { ingredient name: { name, oz, source } } }
+// { source: { ingredient name: { name, oz, source } } } — what to buy (mixes broken down)
 export function calcShoppingList(state) {
   const bySource = {}
   Object.keys(SOURCES).forEach((k) => { bySource[k] = {} })
 
-  const addIng = (ing, servings) => {
+  const addIng = (whole, servings) => expandIngredient(state, whole).forEach((ing) => addOne(ing, servings))
+  const addOne = (ing, servings) => {
     if (!ing.name) return
     const src = sourceOf(state, ing)
     if (!bySource[src]) bySource[src] = {}
@@ -288,11 +324,9 @@ export function calcShoppingList(state) {
   return bySource
 }
 
-// Pre-batch volume across active cocktails at an even split (Setup stat).
+// All the pre-made mix to make, incl. the mix overage (Setup stat).
 export function calcTotalMixOz(state) {
-  const per = getServingsPerCocktail(state)
-  return getActiveCocktails(state).reduce(
-    (sum, d) => sum + (d.ingredients || []).reduce((s, ing) => s + ing.oz * per, 0), 0)
+  return calcPrep(state).reduce((s, m) => s + m.totalOz, 0)
 }
 
 // Inventory is counted in its own unit; needed amounts are in oz. Returns oz
@@ -308,88 +342,62 @@ export function findInventory(state, name) {
   return state.inventory.find((i) => i.name.toLowerCase() === name.toLowerCase())
 }
 
-// ── Prep: the pre-made mix vs. what's poured on site ──
-// Each drink ingredient is either in the pre-made mix ('mix') or poured at the
-// bar ('site'). A drink ingredient can say so (ing.prep); otherwise liquor,
-// beer/wine, soda and mixers, garnish and anything on the venue's taps are
-// poured on site, and syrups, juices and everything else go in the mix.
-export const PREP = { mix: 'Pre-mix', site: 'On site' }
-const SITE_CATEGORIES = ['spirits', 'beer', 'mixers', 'garnish']
-
-export function defaultPrep(ing, state) {
-  if (sourceOf(state, ing) === 'venue') return 'site'
-  const inv = state?.inventory ? findInventory(state, String(ing.name ?? '').trim()) : null
-  return SITE_CATEGORIES.includes(categoryOf(inv ?? { name: ing.name })) ? 'site' : 'mix'
-}
-export const prepOf = (ing, state) => (ing.prep === 'mix' || ing.prep === 'site' ? ing.prep : defaultPrep(ing, state))
-
-// Mix goes out in Stor'n Pours, gallon jugs or buckets; a bar serving from
-// bottles, cans or a keg gets its mix in gallon jugs.
-const mixVessel = (vessel) => (['snp', 'gallon', 'bucket'].includes(vessel) ? vessel : 'gallon')
+// ── Prep: how much of each mix to make, and where it goes ──
+const mixVessel = (vessel) => (['snp', 'gallon', 'bucket'].includes(vessel) ? vessel : 'gallon') // bottle/can/keg bars get gallon jugs
 const VESSEL_OZ = (event, vessel) => ({ snp: event.snpOz, gallon: event.galOz, bucket: event.bucketOz }[vessel])
 
-// Batches of pre-made mix for the event. Drinks whose mixes have the same
-// ingredients in the same proportions share one batch (e.g. a cocktail and
-// its N/A version). Servings come from the bar assignments (the same numbers
-// as everywhere else); an active cocktail on no bar counts at its full share.
-// Totals include the mix overage. Returns
-//   { batches: [{ key, drinks: [{ drink, mixOz, site, servings }], ingredients:
-//       [{ name, source, perGallon, oz }], totalOz, servings,
-//       bars: [{ bar, vessel, oz, containers, vesselOz, servings }] }],
-//     noPrep: [drink] }   (active drinks with nothing to pre-mix)
+// One entry per mix, in the mixes' order:
+//   { mix, hasRecipe, servings, totalOz (incl. mix overage),
+//     ingredients: [{ name, source, oz (for one batch), perGallon, totalOz }],
+//     uses: [{ drink, mixOz, others: [ingredient], servings }],
+//     bars: [{ bar, vessel, vesselOz, oz, containers, servings }] }
+// Servings come from the bar assignments (as everywhere else); an active
+// cocktail on no bar counts at its full share.
 export function calcPrep(state) {
   const over = 1 + (Number(state.event.overageMix) || 0) / 100
-  const active = state.drinks.filter((d) => d.active)
-  const batches = new Map()
-  const noPrep = []
-
-  for (const drink of active) {
-    const ings = (drink.ingredients ?? []).filter((i) => String(i.name ?? '').trim() && Number(i.oz) > 0)
-    const mix = ings.filter((i) => prepOf(i, state) === 'mix')
-    const site = ings.filter((i) => prepOf(i, state) === 'site')
-    const mixOz = Math.round(mix.reduce((s, i) => s + Number(i.oz), 0) * 1e4) / 1e4
-    if (!mixOz) { noPrep.push(drink); continue }
-
-    // Same names in the same proportions = same batch.
-    const key = mix.map((i) => `${i.name.trim().toLowerCase()}:${(Number(i.oz) / mixOz).toFixed(3)}`).sort().join('|')
-    const b = batches.get(key) ?? { key, drinks: [], parts: mix.map((i) => ({ name: i.name.trim(), source: sourceOf(state, i), share: Number(i.oz) / mixOz })), bars: new Map() }
-
-    let servings = 0
-    for (const bar of state.bars) {
-      for (const a of bar.drinks ?? []) {
-        if (a.drinkId !== drink.id) continue
-        const srv = effectiveServings(state, a, bar.id)
-        if (!srv) continue
-        servings += srv
-        const vessel = mixVessel(a.vessel)
-        const k = `${bar.id}:${vessel}`
-        const row = b.bars.get(k) ?? { bar, vessel, oz: 0, servings: 0 }
-        row.oz += srv * mixOz * over
-        row.servings += srv
-        b.bars.set(k, row)
+  const drinks = state.drinks.filter((d) => d.active && !isMix(d))
+  return state.drinks.filter(isMix).map((mix) => { // state.drinks is already in sort order
+    const parts = partsOf(mix)
+    const partsOz = parts.reduce((s, p) => s + Number(p.oz), 0)
+    const uses = []
+    const bars = new Map()
+    for (const drink of drinks) {
+      const ings = drink.ingredients ?? []
+      const mixOz = ings.filter((i) => nameKey(i.name) === nameKey(mix.name)).reduce((s, i) => s + (Number(i.oz) || 0), 0)
+      if (!(mixOz > 0)) continue
+      let servings = 0
+      for (const bar of state.bars) {
+        for (const a of bar.drinks ?? []) {
+          if (a.drinkId !== drink.id) continue
+          const srv = effectiveServings(state, a, bar.id)
+          if (!srv) continue
+          servings += srv
+          const vessel = mixVessel(a.vessel)
+          const k = `${bar.id}:${vessel}`
+          const row = bars.get(k) ?? { bar, vessel, oz: 0, servings: 0 }
+          row.oz += srv * mixOz * over
+          row.servings += srv
+          bars.set(k, row)
+        }
       }
+      if (!servings && drink.type === 'cocktail' && !getBarsServingDrink(state, drink.id).length) servings = getServingsPerCocktail(state)
+      uses.push({ drink, mixOz, servings, others: ings.filter((i) => nameKey(i.name) && nameKey(i.name) !== nameKey(mix.name) && Number(i.oz) > 0) })
     }
-    if (!servings && drink.type === 'cocktail' && !getBarsServingDrink(state, drink.id).length) {
-      servings = getServingsPerCocktail(state) // active, on no bar yet
-    }
-    b.drinks.push({ drink, mixOz, site, servings })
-    batches.set(key, b)
-  }
-
-  const out = [...batches.values()].map((b) => {
-    const totalOz = b.drinks.reduce((s, d) => s + d.servings * d.mixOz * over, 0)
+    const totalOz = uses.reduce((s, u) => s + u.servings * u.mixOz * over, 0)
     return {
-      key: b.key,
-      drinks: b.drinks,
-      servings: b.drinks.reduce((s, d) => s + d.servings, 0),
+      mix,
+      hasRecipe: partsOz > 0,
+      servings: uses.reduce((s, u) => s + u.servings, 0),
       totalOz,
-      ingredients: b.parts.map((p) => ({ name: p.name, source: p.source, perGallon: p.share * 128, oz: p.share * totalOz })),
-      bars: [...b.bars.values()].map((r) => {
+      ingredients: parts.map((p) => ({
+        name: p.name.trim(), source: sourceOf(state, p), oz: Number(p.oz),
+        perGallon: (Number(p.oz) / partsOz) * 128, totalOz: (Number(p.oz) / partsOz) * totalOz,
+      })),
+      uses,
+      bars: [...bars.values()].map((r) => {
         const vesselOz = VESSEL_OZ(state.event, r.vessel)
         return { ...r, vesselOz, containers: Math.ceil(r.oz / vesselOz) }
       }),
     }
-  }).sort((x, y) => y.totalOz - x.totalOz)
-
-  return { batches: out, noPrep }
+  })
 }

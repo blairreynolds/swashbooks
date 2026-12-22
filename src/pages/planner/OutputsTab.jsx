@@ -164,11 +164,11 @@ function Distribution({ state }) {
                 </tr>
               )
             }
-            const isLiquid = !['beam', 'nick'].includes(ing.source) || ing.name.toLowerCase().includes('mix')
+            const isLiquid = ing.isMix || !['beam', 'nick'].includes(ing.source) || ing.name.toLowerCase().includes('mix')
             return (
               <tr key={ing.name}>
                 <td className="font-semibold">{ing.name}</td>
-                <td><SourceBadge source={ing.source} /></td>
+                <td>{ing.isMix ? <span className="chip chip-gold whitespace-nowrap" title="Made ahead (Prep tab)">Pre-made mix</span> : <SourceBadge source={ing.source} />}</td>
                 <td className="td-num">{fmtInt(ing.oz)}</td>
                 <td className="td-num">{isLiquid ? '—' : Math.ceil(ing.oz / bottleOz)}</td>
                 <td className="td-num">{isLiquid ? Math.ceil(ing.oz / snpOz) : '—'}</td>

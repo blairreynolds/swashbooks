@@ -175,7 +175,7 @@ export default function InventoryTab({ store, state }) {
                 </td>
                 <td><NumField className="!w-24 text-right" value={item.in_hand} min="0" step="0.5" onChange={(v) => set(item.id, { in_hand: v })} /></td>
                 <td><input className="input !w-24" value={item.unit} onChange={(e) => set(item.id, { unit: e.target.value })} /></td>
-                <NeededCells item={item} neededOz={needed[item.name.toLowerCase()] || 0} bottleOz={bottleOz} onTaps={usage[item.id]?.length ?? 0} />
+                <NeededCells item={item} neededOz={needed[item.name.trim().toLowerCase()] || 0} bottleOz={bottleOz} onTaps={usage[item.id]?.length ?? 0} />
                 {showSponsors && (
                   <td>
                     <select

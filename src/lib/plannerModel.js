@@ -56,9 +56,6 @@ const num = (v, fallback = 0) => {
   return Number.isFinite(n) ? n : fallback
 }
 
-// An ingredient's "Pre-mix" / "On site" choice; absent means automatic.
-const prepField = (p) => (p === 'mix' || p === 'site' ? { prep: p } : {})
-
 const bySort = (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)
 
 // Database rows → the calc engine's state shape.
@@ -106,7 +103,7 @@ export function rowsToState(plan, eventYear) {
       description: d.description ?? '',
       garnish: d.garnish ?? '',
       notes: d.notes ?? '',
-      ingredients: (d.ingredients ?? []).map((i) => ({ name: i.name ?? '', oz: num(i.oz), source: i.source || 'you', ...prepField(i.prep) })),
+      ingredients: (d.ingredients ?? []).map((i) => ({ name: i.name ?? '', oz: num(i.oz), source: i.source || 'you' })),
     })),
     inventory: [...plan.inventory].sort(bySort).map((i) => ({
       id: i.id,
@@ -134,7 +131,7 @@ export function stateToPayload(state) {
     if (d.id) drinkIdMap[d.id] = id
     return {
       id,
-      type: ['cocktail', 'shot', 'beer', 'na'].includes(d.type) ? d.type : 'cocktail',
+      type: ['cocktail', 'shot', 'beer', 'na', 'mix'].includes(d.type) ? d.type : 'cocktail',
       name: d.name ?? '',
       active: d.active !== false,
       serving_oz: num(d.servingOz, 5),
@@ -142,7 +139,7 @@ export function stateToPayload(state) {
       garnish: d.garnish ?? '',
       notes: d.notes ?? '',
       ingredients: (d.ingredients ?? []).map((ing) => ({
-        name: ing.name ?? '', oz: num(ing.oz), source: ing.source || 'you', ...prepField(ing.prep),
+        name: ing.name ?? '', oz: num(ing.oz), source: ing.source || 'you',
       })),
       sort_order: i,
     }
