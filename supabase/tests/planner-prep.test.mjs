@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { rowsToState, stateToPayload } from '../../src/lib/plannerModel.js'
 import {
   calcPrep, expandIngredient, findMix, ingredientCatalog, calcTotalMixOz, sourceOf, setIngredientSource,
-  calcShoppingList, calcByBar, calcNeededIngredients, effectiveServings, getServingsPerCocktail, mixContainers,
+  calcShoppingList, calcByBar, calcNeededIngredients, effectiveServings, getServingsPerCocktail, mixContainers, splitPremix,
 } from '../../src/lib/plannerCalc.js'
 
 let pass = 0, fails = 0
@@ -112,6 +112,26 @@ check('A bar whose serving vessel is cans still gets one Stor\'n Pour of the mix
 check('Setup\'s total mix volume is all the mixes to make', near(calcTotalMixOz(state), grog.totalOz + toddy.totalOz))
 const off = calcPrep({ ...state, drinks: state.drinks.map((d) => (d.id === 'grog' ? { ...d, active: false } : d)) })[0]
 check('An inactive drink makes no mix', off.uses.map((u) => u.drink.id).join() === 'grogna' && near(off.totalOz, 20 * 3 * 1.1))
+
+// ── New-drink pop-up: ticked ingredients become a pre-mix ──
+const rowsIn = [
+  { name: 'Dark Rum', oz: 1.5, source: 'beam' },
+  { name: ' Lime Juice ', oz: 0.75, source: 'rd', premix: true },
+  { name: 'Honey Syrup', oz: 0.5, source: 'you', premix: true, touched: true },
+  { name: 'Soda Water', oz: 3, source: 'venue' },
+  { name: '', oz: 1, source: 'you', premix: true },
+  { name: 'Mint', oz: 0, source: 'you', premix: true },
+]
+const sp = splitPremix(state, rowsIn, '  Pirate Mix ')
+check('Ticked ingredients become the mix\'s sub-ingredients (trimmed, only name/oz/source)',
+  JSON.stringify(sp.mixIngredients) === JSON.stringify([{ name: 'Lime Juice', oz: 0.75, source: 'rd' }, { name: 'Honey Syrup', oz: 0.5, source: 'you' }]))
+check('The drink gets one line of the mix where the first ticked row was, the rest as they were',
+  sp.ingredients.map((i) => `${i.oz} ${i.name}`).join(', ') === '1.5 Dark Rum, 1.25 Pirate Mix, 3 Soda Water', sp.ingredients.map((i) => `${i.oz} ${i.name}`).join(', '))
+check('Blank rows and rows with no amount are dropped', !sp.ingredients.some((i) => !i.name || i.name === 'Mint'))
+const none = splitPremix(state, rowsIn.map((r) => ({ ...r, premix: false })), 'x')
+check('Nothing ticked: no mix, the drink keeps its ingredients', none.mixIngredients === null && none.ingredients.length === 4)
+const reuse = splitPremix(state, [{ name: 'grog mix', oz: 3, source: 'you', premix: true }, { name: 'Dark Rum', oz: 1.5, source: 'beam' }], 'New')
+check('An existing mix picked as an ingredient stays a plain line (no mix inside a mix)', reuse.mixIngredients === null && reuse.ingredients[0].name === 'grog mix')
 
 // ── Database: shots, venue and prep survive saving and the year copy ──
 const REPO = fileURLToPath(new URL('../..', import.meta.url))

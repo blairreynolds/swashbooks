@@ -404,3 +404,22 @@ export function calcPrep(state) {
     }
   })
 }
+
+// New-drink pop-up: the ingredient rows ticked "Pre-mix" become a new mix's
+// sub-ingredients, and the drink gets one line of that mix where the first
+// ticked row was. Blank rows are dropped; a row naming an existing mix is a
+// plain line. -> { mixIngredients (null if none ticked), ingredients }
+export function splitPremix(state, rows, mixName) {
+  const clean = (rows ?? []).filter((r) => nameKey(r.name) && Number(r.oz) > 0)
+    .map((r) => ({ ...r, name: r.name.trim(), oz: Number(r.oz), source: r.source || 'you' }))
+  const ticked = clean.filter((r) => r.premix && !findMix(state, r.name))
+  const strip = ({ name, oz, source }) => ({ name, oz, source })
+  if (!ticked.length) return { mixIngredients: null, ingredients: clean.map(strip) }
+  const line = { name: String(mixName ?? '').trim(), oz: Math.round(ticked.reduce((s, r) => s + r.oz, 0) * 1e4) / 1e4, source: 'you' }
+  const ingredients = []
+  for (const r of clean) {
+    if (!ticked.includes(r)) ingredients.push(strip(r))
+    else if (r === ticked[0]) ingredients.push(line)
+  }
+  return { mixIngredients: ticked.map(strip), ingredients }
+}

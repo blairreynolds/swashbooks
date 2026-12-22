@@ -1,12 +1,7 @@
+import { useState } from 'react'
 import { DRINK_TYPES, ingredientCatalog, findMix } from '../../lib/plannerCalc'
 import { Field, NumField, ConfirmButton, SourceSelect, JumpChips, IngredientPicker } from './widgets'
-
-const NEW_DRINK = {
-  cocktail: { serving_oz: 5, ingredients: [{ name: '', oz: 1.5, source: 'beam' }] },
-  shot: { serving_oz: 1.5, ingredients: [{ name: '', oz: 1.5, source: 'sponsor' }] },
-  beer: { serving_oz: 12, ingredients: [{ name: '', oz: 12, source: 'nick' }] },
-  na: { serving_oz: 12, ingredients: [{ name: '', oz: 8, source: 'rd' }] },
-}
+import NewDrinkDialog from './NewDrinkDialog'
 
 function DrinkCard({ d, store, catalog }) {
   const set = (patch) => store.update('planner_drinks', d.id, patch)
@@ -92,12 +87,11 @@ export default function DrinksTab({ store }) {
   // Known ingredients for the pickers: Inventory items plus names already used in drinks.
   const catalog = ingredientCatalog(plan)
 
-  async function addDrink(type) {
-    const sort = Math.max(-1, ...plan.drinks.map((d) => d.sort_order ?? 0)) + 1
-    const row = await store.insert('planner_drinks', {
-      event_year_id: plan.settings.event_year_id, type, name: `New ${DRINK_TYPES[type]}`, active: true,
-      description: '', garnish: '', notes: '', sort_order: sort, ...NEW_DRINK[type],
-    })
+  // New drinks are entered in a pop-up, then shown in the list.
+  const [adding, setAdding] = useState(null) // drink type, while the pop-up is open
+  const addDrink = (type) => setAdding(type)
+  function added(row) {
+    setAdding(null)
     setTimeout(() => document.getElementById(`drink-${row.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
   }
 
@@ -124,6 +118,7 @@ export default function DrinksTab({ store }) {
         )
       })}
       {!drinks.some((d) => DRINK_TYPES[d.type]) && <div className="card text-faint text-sm text-center py-8">No drinks yet.</div>}
+      {adding && <NewDrinkDialog type={adding} plan={plan} catalog={catalog} store={store} onClose={() => setAdding(null)} onAdded={added} />}
     </>
   )
 }
