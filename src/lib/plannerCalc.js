@@ -44,6 +44,61 @@ export const EQUIPMENT_OPTIONS = [
 // Kegs are inventory items counted in kegs ("kegs", "1/2 bbl kegs", …).
 export const isKeg = (item) => /\bkegs?\b/i.test(item?.unit ?? '')
 
+// What kind of ingredient an item is. Inventory rows store one (category);
+// anything without one is guessed from its name.
+export const INGREDIENT_CATEGORIES = [
+  { key: 'spirits', label: 'Spirits' },
+  { key: 'syrups', label: 'Syrups & mixes' },
+  { key: 'juices', label: 'Juices' },
+  { key: 'mixers', label: 'Mixers & soda' },
+  { key: 'beer', label: 'Beer, wine & seltzer' },
+  { key: 'garnish', label: 'Garnish' },
+  { key: 'other', label: 'Other' },
+]
+export const CATEGORY_KEYS = INGREDIENT_CATEGORIES.map((c) => c.key)
+
+export function guessCategory(item) {
+  const n = String(item?.name ?? '').toLowerCase()
+  if (isKeg(item) || /-196|\b(beer|ale|ipa|lager|pils(ner)?|stout|porter|cider|mead|wine|prosecco|champagne|cava|hard seltzer)\b/.test(n)) return 'beer'
+  if (/syrup|cordial/.test(n)) return 'syrups'
+  if (/juice|\bpog\b|pur[eé]e|nectar/.test(n)) return 'juices'
+  if (/ginger beer|\bgb\b|\bcola\b|\bcoke\b|soda|tonic|seltzer|sparkling|\bwater\b|lemonade/.test(n)) return 'mixers'
+  if (/\bmix\b|grenadine|falernum|orgeat|bitters|\bpunch\b|fassionola|bg reynolds|\bhoney\b|demerara/.test(n)) return 'syrups'
+  if (/\brum\b|vodka|\bgin\b|whisk|bourbon|tequila|mezcal|brandy|cognac|liqueur|cura[cç]ao|amaro|vermouth|overproof|absinthe|pernod|herbsaint|aperol|campari|effen|hornitos|cruzan|jim beam|kilbeggan|gordon|\botr\b|on the rocks/.test(n)) return 'spirits'
+  if (/garnish|wedge|wheel|peel|twist|\bmint\b|cherr|orchid|glitter|fairy dust|celery|cinnamon stick|umbrella/.test(n)) return 'garnish'
+  return 'other'
+}
+
+export const categoryOf = (item) => (CATEGORY_KEYS.includes(item?.category) ? item.category : guessCategory(item))
+
+// Every ingredient the plan knows: Inventory items first, then names used in
+// drinks that have no Inventory row (matched by name, any case). Works on rows
+// or state. -> [{ name, source, category, inInventory }], sorted by name.
+export function ingredientCatalog({ inventory = [], drinks = [] }) {
+  const out = new Map()
+  for (const it of inventory) {
+    const name = String(it.name ?? '').trim()
+    if (!name || out.has(name.toLowerCase())) continue
+    out.set(name.toLowerCase(), { name, source: it.source || 'you', category: categoryOf(it), inInventory: true })
+  }
+  const used = new Map() // lowercased name -> { name, sources: { source: count } }
+  for (const d of drinks) {
+    for (const ing of d.ingredients ?? []) {
+      const name = String(ing.name ?? '').trim()
+      const key = name.toLowerCase()
+      if (!name || out.has(key)) continue
+      const u = used.get(key) ?? { name, sources: {} }
+      u.sources[ing.source || 'you'] = (u.sources[ing.source || 'you'] ?? 0) + 1
+      used.set(key, u)
+    }
+  }
+  for (const [key, u] of used) {
+    const source = Object.entries(u.sources).sort((a, b) => b[1] - a[1])[0][0]
+    out.set(key, { name: u.name, source, category: guessCategory({ name: u.name }), inInventory: false })
+  }
+  return [...out.values()].sort((a, b) => a.name.localeCompare(b.name))
+}
+
 // Where each keg is tapped: inventoryId -> [{ barId, barName, tap }], in bar order.
 export function tapsByKeg(state) {
   const out = {}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useApp } from '../../lib/AppContext'
-import { calcNeededIngredients, calcShoppingList, ozPerUnit, isKeg, tapsByKeg } from '../../lib/plannerCalc'
+import { calcNeededIngredients, calcShoppingList, ozPerUnit, isKeg, tapsByKeg, INGREDIENT_CATEGORIES, guessCategory } from '../../lib/plannerCalc'
 import { stageOf } from '../../lib/sponsors'
 import { NumField, SourceSelect } from './widgets'
 import { fmtInt } from '../../lib/format'
@@ -80,7 +80,7 @@ export default function InventoryTab({ store, state }) {
   // A second keg of the same beer is its own row, so it can go on its own tap.
   const anotherKeg = (k) => addItem({
     name: k.name, source: k.source, unit: k.unit, notes: k.notes ?? '',
-    sponsor_prospect_id: k.sponsor_prospect_id ?? null, in_hand: Math.min(1, Number(k.in_hand) || 0),
+    sponsor_prospect_id: k.sponsor_prospect_id ?? null, category: k.category ?? null, in_hand: Math.min(1, Number(k.in_hand) || 0),
   })
 
   return (
@@ -90,7 +90,7 @@ export default function InventoryTab({ store, state }) {
           On hand vs. needed. "Needed" is shown in each item's own unit — oz, or bottles at {bottleOz} oz each. Kegs are one row per keg, and each goes on one tap; In hand is 1 once it's arrived.
         </p>
         <span className="flex gap-2 print:hidden">
-          <button className="btn" onClick={() => addItem({ unit: 'kegs', source: 'sponsor' })} title="A keg item, ready to put on a bar's taps">+ Add keg</button>
+          <button className="btn" onClick={() => addItem({ unit: 'kegs', source: 'sponsor', category: 'beer' })} title="A keg item, ready to put on a bar's taps">+ Add keg</button>
           <button className="btn btn-primary" onClick={() => addItem()}>+ Add item</button>
         </span>
       </div>
@@ -99,7 +99,7 @@ export default function InventoryTab({ store, state }) {
         <table className="tbl">
           <thead>
             <tr>
-              <th>Item</th><th>Source</th><th className="td-num">In hand</th><th>Unit</th>
+              <th>Item</th><th>Source</th><th title="Groups the ingredient list on the Drinks tab">Category</th><th className="td-num">In hand</th><th>Unit</th>
               <th className="td-num">Needed</th><th className="td-num">Still need</th>{showSponsors && <th>Sponsor</th>}<th>Notes</th><th />
             </tr>
           </thead>
@@ -120,6 +120,17 @@ export default function InventoryTab({ store, state }) {
                   )}
                 </td>
                 <td><SourceSelect className="min-w-36" value={item.source} onChange={(v) => set(item.id, { source: v })} /></td>
+                <td>
+                  <select
+                    className={`input min-w-36 ${item.category ? '' : 'text-faint'}`}
+                    value={item.category ?? ''}
+                    title={item.category ? '' : 'Guessed from the name; pick one to set it'}
+                    onChange={(e) => set(item.id, { category: e.target.value || null })}
+                  >
+                    <option value="">Auto: {INGREDIENT_CATEGORIES.find((c) => c.key === guessCategory(item))?.label}</option>
+                    {INGREDIENT_CATEGORIES.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+                  </select>
+                </td>
                 <td><NumField className="!w-24 text-right" value={item.in_hand} min="0" step="0.5" onChange={(v) => set(item.id, { in_hand: v })} /></td>
                 <td><input className="input !w-24" value={item.unit} onChange={(e) => set(item.id, { unit: e.target.value })} /></td>
                 <NeededCells item={item} neededOz={needed[item.name.toLowerCase()] || 0} bottleOz={bottleOz} onTaps={usage[item.id]?.length ?? 0} />
@@ -142,7 +153,7 @@ export default function InventoryTab({ store, state }) {
                 </td>
               </tr>
             ))}
-            {!items.length && <tr><td colSpan={showSponsors ? 9 : 8} className="text-faint text-center py-6">No inventory items yet.</td></tr>}
+            {!items.length && <tr><td colSpan={showSponsors ? 10 : 9} className="text-faint text-center py-6">No inventory items yet.</td></tr>}
           </tbody>
         </table>
       </div>

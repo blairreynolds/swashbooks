@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { SOURCES } from '../../lib/plannerCalc'
+import { SOURCES, INGREDIENT_CATEGORIES } from '../../lib/plannerCalc'
 
 export function Field({ label, className = '', children }) {
   return (
@@ -80,6 +80,95 @@ export function SourceSelect({ value, onChange, className = '' }) {
     <select className={`input ${className}`} value={value} onChange={(e) => onChange(e.target.value)}>
       {Object.entries(SOURCES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
     </select>
+  )
+}
+
+// Ingredient name box with a dropdown of known ingredients grouped by category.
+// Typing filters the list; any text is still accepted as a new ingredient.
+// Picking one calls onPick(item) so the caller can fill in its source too.
+export function IngredientPicker({ value, catalog, onChange, onPick }) {
+  const [open, setOpen] = useState(false)
+  const [filtering, setFiltering] = useState(false) // filter only once they type
+  const [hi, setHi] = useState(-1)
+  const listRef = useRef(null)
+  const q = filtering ? String(value ?? '').trim().toLowerCase() : ''
+  const groups = INGREDIENT_CATEGORIES
+    .map((c) => ({
+      ...c,
+      // While typing, the half-typed name itself (saved as you type) isn't offered back.
+      items: catalog.filter((it) => it.category === c.key && (!q || (it.name.toLowerCase().includes(q) && (it.inInventory || it.name.toLowerCase() !== q)))),
+    }))
+    .filter((g) => g.items.length)
+  const flat = groups.flatMap((g) => g.items)
+
+  useEffect(() => {
+    listRef.current?.querySelector(`[data-i="${hi}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [hi])
+
+  function pick(it) {
+    onPick(it)
+    setOpen(false)
+    setFiltering(false)
+    setHi(-1)
+  }
+
+  function onKeyDown(e) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setHi((h) => Math.min(flat.length - 1, h + 1)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(-1, h - 1)) }
+    else if (e.key === 'Enter' && open && hi >= 0 && flat[hi]) { e.preventDefault(); pick(flat[hi]) }
+    else if (e.key === 'Escape') setOpen(false)
+  }
+
+  let i = -1
+  return (
+    <div className="relative">
+      <input
+        className="input"
+        value={value}
+        placeholder="Ingredient — pick or type a new one"
+        role="combobox"
+        aria-expanded={open}
+        aria-autocomplete="list"
+        onFocus={() => { setOpen(true); setFiltering(false); setHi(-1) }}
+        onBlur={() => setOpen(false)}
+        onKeyDown={onKeyDown}
+        onChange={(e) => { onChange(e.target.value); setOpen(true); setFiltering(true); setHi(-1) }}
+      />
+      {open && flat.length > 0 && (
+        <div
+          ref={listRef}
+          role="listbox"
+          className="absolute z-30 left-0 right-0 mt-1 max-h-72 overflow-auto rounded-md border border-bdr bg-card shadow-lg print:hidden"
+        >
+          {groups.map((g) => (
+            <div key={g.key}>
+              <div className="sticky top-0 bg-card2 px-2.5 py-1 text-[10px] uppercase tracking-wider text-faint">{g.label}</div>
+              {g.items.map((it) => {
+                i += 1
+                const n = i
+                return (
+                  <div
+                    key={it.name}
+                    data-i={n}
+                    role="option"
+                    aria-selected={n === hi}
+                    className={`flex items-center justify-between gap-2 px-2.5 py-1.5 text-sm cursor-pointer ${n === hi ? 'bg-card2 text-gold' : 'hover:bg-card2'}`}
+                    onMouseDown={(e) => { e.preventDefault(); pick(it) }}
+                    onMouseEnter={() => setHi(n)}
+                  >
+                    <span className="truncate">{it.name}</span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      {!it.inInventory && <span className="text-faint text-[10px]" title="Used in a drink, not on the Inventory tab">not in inventory</span>}
+                      <SourceBadge source={it.source} />
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }
 

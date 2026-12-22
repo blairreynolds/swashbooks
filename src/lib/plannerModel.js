@@ -113,6 +113,7 @@ export function rowsToState(plan, eventYear) {
       unit: i.unit ?? '',
       notes: i.notes ?? '',
       sponsorId: i.sponsor_prospect_id ?? null,
+      category: i.category ?? null,
     })),
   }
 }
@@ -159,6 +160,7 @@ export function stateToPayload(state) {
       sort_order: i,
       // The database drops a link to another year's sponsor (migration 012).
       sponsor_prospect_id: it.sponsorId ?? null,
+      category: it.category ?? null,
     }
   })
 

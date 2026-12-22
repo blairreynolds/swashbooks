@@ -1,5 +1,5 @@
-import { DRINK_TYPES } from '../../lib/plannerCalc'
-import { Field, NumField, ConfirmButton, SourceBadge, SourceSelect, JumpChips } from './widgets'
+import { DRINK_TYPES, ingredientCatalog } from '../../lib/plannerCalc'
+import { Field, NumField, ConfirmButton, SourceBadge, SourceSelect, JumpChips, IngredientPicker } from './widgets'
 
 const NEW_DRINK = {
   cocktail: { serving_oz: 5, ingredients: [{ name: '', oz: 1.5, source: 'beam' }] },
@@ -7,14 +7,14 @@ const NEW_DRINK = {
   na: { serving_oz: 12, ingredients: [{ name: '', oz: 8, source: 'rd' }] },
 }
 
-function DrinkCard({ d, store }) {
+function DrinkCard({ d, store, catalog }) {
   const set = (patch) => store.update('planner_drinks', d.id, patch)
   const ingredients = d.ingredients ?? []
   const setIng = (i, patch) => set({ ingredients: ingredients.map((ing, j) => (j === i ? { ...ing, ...patch } : ing)) })
   const total = ingredients.reduce((s, i) => s + (Number(i.oz) || 0), 0)
 
   return (
-    <div id={`drink-${d.id}`} className="card flex flex-col gap-3 scroll-mt-20" style={d.active ? undefined : { opacity: 0.6 }}>
+    <div id={`drink-${d.id}`} className="card relative focus-within:z-20 flex flex-col gap-3 scroll-mt-20" style={d.active ? undefined : { opacity: 0.6 }}>
       <div className="flex items-center gap-3 flex-wrap">
         <input
           className="input font-display !text-lg !w-auto flex-1 min-w-48"
@@ -47,7 +47,12 @@ function DrinkCard({ d, store }) {
         </div>
         {ingredients.map((ing, i) => (
           <div key={i} className="grid grid-cols-[1fr_90px_150px_130px_32px] gap-2 items-center">
-            <input className="input" value={ing.name} placeholder="Ingredient" onChange={(e) => setIng(i, { name: e.target.value })} />
+            <IngredientPicker
+              value={ing.name}
+              catalog={catalog}
+              onChange={(name) => setIng(i, { name })}
+              onPick={(it) => setIng(i, { name: it.name, source: it.source })}
+            />
             <NumField value={ing.oz} min="0" step="0.25" onChange={(v) => setIng(i, { oz: v })} />
             <SourceSelect value={ing.source || 'you'} onChange={(v) => setIng(i, { source: v })} />
             <span><SourceBadge source={ing.source || 'you'} /></span>
@@ -82,6 +87,8 @@ function DrinkCard({ d, store }) {
 export default function DrinksTab({ store }) {
   const { plan } = store
   const drinks = [...plan.drinks].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+  // Known ingredients for the pickers: Inventory items plus names already used in drinks.
+  const catalog = ingredientCatalog(plan)
 
   async function addDrink(type) {
     const sort = Math.max(-1, ...plan.drinks.map((d) => d.sort_order ?? 0)) + 1
@@ -109,7 +116,7 @@ export default function DrinksTab({ store }) {
           <div key={type} className="flex flex-col gap-3">
             <div className="section-title">{DRINK_TYPES[type]}</div>
             <JumpChips items={group.map((d) => ({ id: d.id, name: d.name, dim: !d.active }))} prefix="drink" />
-            {group.map((d) => <DrinkCard key={d.id} d={d} store={store} />)}
+            {group.map((d) => <DrinkCard key={d.id} d={d} store={store} catalog={catalog} />)}
           </div>
         )
       })}
