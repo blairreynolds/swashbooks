@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { SOURCES, TAP_EQUIPMENT, hasTaps, calcShoppingList, calcByBar, calcServingsAtBar, findInventory, calcPrep, mixContainers } from '../../lib/plannerCalc'
+import { SOURCES, TAP_EQUIPMENT, hasTaps, calcShoppingList, calcByBar, calcServingsAtBar, findInventory, calcPrep, mixContainers, categoryOf } from '../../lib/plannerCalc'
 import { SourceBadge } from './widgets'
 import { fmtInt } from '../../lib/format'
 
@@ -205,8 +205,16 @@ function PrepList({ state }) {
   )
 }
 
+// What each bar gets, spirits first, then mixes, then everything else (each
+// group largest first). Venue items aren't sent, so they're left off.
+function distributionOrder(state, ing) {
+  if (ing.isMix || /\bmix\b/i.test(ing.name)) return 1 // prepped mixes, and bottled ones like Hurricane Mix
+  return categoryOf(findInventory(state, ing.name) ?? { name: ing.name }) === 'spirits' ? 0 : 2
+}
 function Distribution({ state }) {
-  const rows = calcByBar(state).filter((b) => b.ingredients.length)
+  const rows = calcByBar(state)
+    .map((b) => ({ ...b, ingredients: b.ingredients.filter((i) => i.source !== 'venue') }))
+    .filter((b) => b.ingredients.length)
   const { bottleOz, snpOz, galOz } = state.event
   if (!rows.length) return <Empty>Assign drinks to bars (Bars tab) to generate a distribution list. Servings are calculated automatically from attendee count.</Empty>
   return rows.map(({ bar, ingredients }) => (
@@ -226,17 +234,7 @@ function Distribution({ state }) {
           <tr><th>Ingredient</th><th>Source</th><th className="td-num">oz total</th><th className="td-num">Bottles</th><th className="td-num">Stor'n Pours</th><th className="td-num">Backup gallons</th></tr>
         </thead>
         <tbody>
-          {[...ingredients].sort(byOzDesc).map((ing) => {
-            if (ing.source === 'venue') {
-              return (
-                <tr key={ing.name}>
-                  <td className="font-semibold">{ing.name}</td>
-                  <td><SourceBadge source={ing.source} /></td>
-                  <td className="td-num text-faint">{fmtInt(ing.oz)}</td>
-                  <td colSpan={3} className="text-faint text-xs">On the venue's tap — nothing to send</td>
-                </tr>
-              )
-            }
+          {[...ingredients].sort((a, b) => distributionOrder(state, a) - distributionOrder(state, b) || byOzDesc(a, b)).map((ing) => {
             if (ing.isMix) {
               const c = mixContainers(state.event, ing.oz)
               return (
@@ -254,7 +252,7 @@ function Distribution({ state }) {
             return (
               <tr key={ing.name}>
                 <td className="font-semibold">{ing.name}</td>
-                <td>{ing.isMix ? <span className="chip chip-gold whitespace-nowrap" title="Made ahead (Prep tab)">Pre-made mix</span> : <SourceBadge source={ing.source} />}</td>
+                <td><SourceBadge source={ing.source} /></td>
                 <td className="td-num">{fmtInt(ing.oz)}</td>
                 <td className="td-num">{isLiquid ? '—' : Math.ceil(ing.oz / bottleOz)}</td>
                 <td className="td-num">{isLiquid ? Math.ceil(ing.oz / snpOz) : '—'}</td>
